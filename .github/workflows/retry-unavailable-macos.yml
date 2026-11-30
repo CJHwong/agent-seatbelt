@@ -29,9 +29,10 @@ jobs:
           case "$(jq -r '.workflow_run.event' "$GITHUB_EVENT_PATH")" in
             push) current=$(gh api "$repo/commits/main" --jq .sha) ;;
             pull_request)
-              number=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
-              [[ -n "$number" ]] || exit 0
-              current=$(gh api "$repo/pulls/$number" --jq 'select(.state == "open") | .head.sha')
+              owner=$(jq -r '.workflow_run.head_repository.owner.login // empty' "$GITHUB_EVENT_PATH")
+              branch=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
+              [[ -n "$owner" && -n "$branch" ]] || exit 0
+              current=$(gh api --method GET "$repo/pulls" -f state=open -f "head=$owner:$branch" --jq '.[0].head.sha // empty')
               ;;
             *) exit 0 ;;
           esac
