@@ -1,0 +1,46 @@
+name: Retry unavailable macOS runner
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Retry jobs GitHub could not assign to a macOS runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          case "$(jq -r '.workflow_run.event' "$GITHUB_EVENT_PATH")" in
+            push) current=$(gh api "$repo/commits/main" --jq .sha) ;;
+            pull_request)
+              number=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
+              [[ -n "$number" ]] || exit 0
+              current=$(gh api "$repo/pulls/$number" --jq 'select(.state == "open") | .head.sha')
+              ;;
+            *) exit 0 ;;
+          esac
+          [[ "$current" == "$HEAD_SHA" ]] || exit 0
+          jobs=$(gh api --paginate "$repo/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | select(any(.labels[]; startswith("macos-"))) | .id')
+          for job in $jobs; do
+            messages=$(gh api "$repo/check-runs/$job/annotations" --jq '.[].message')
+            if [[ "$messages" == *"job was not acquired by Runner of type hosted"* ]]; then
+              gh api --method POST "$repo/actions/jobs/$job/rerun"
+              break
+            fi
+          done
