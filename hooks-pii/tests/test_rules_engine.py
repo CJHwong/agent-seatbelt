@@ -1141,20 +1141,25 @@ class NativeEngineTests(unittest.TestCase):
         checked = set(members(engine.PCRE2_WORD_DIFFERENCE, False, every))
         self.assertEqual(own ^ spelled, checked)
 
-    def test_the_tables_only_disagree_on_characters_python_does_not_know(self) -> None:
+    def test_the_tables_only_disagree_on_unassigned_characters(self) -> None:
         """The derivation must find version drift and nothing else.
 
         Apart from the folding characters and the controls the strip removes,
-        a character the two engines place differently must be one this
-        Python's Unicode tables leave unassigned.
+        a character the two engines place differently must be unassigned
+        in at least one Unicode table.
         """
         from rules import pii_rules_native  # ty: ignore[unresolved-import]
 
         derived = engine._derive_decline_characters(pii_rules_native.class_members)
+        native_unassigned = set(
+            pii_rules_native.class_members(r"\p{Cn}", False, derived)
+        )
         unexplained = [
             f"U+{ord(c):04X}"
             for c in derived
-            if c not in engine.FOLDING_CHARACTERS and unicodedata.category(c) != "Cn"
+            if c not in engine.FOLDING_CHARACTERS
+            and unicodedata.category(c) != "Cn"
+            and c not in native_unassigned
         ]
         self.assertEqual(unexplained, [])
         self.assertTrue(all(not c.isascii() for c in derived))
