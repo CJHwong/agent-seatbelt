@@ -47,6 +47,10 @@ def client_beside_script() -> Path:
     client = folder / "hook"
     shutil.copy2(HOOK_CLIENT, client)
     (folder / "check.sh").symlink_to(HOOK_PATH)
+    # check.sh starts the server through run-server.sh beside it, as an installed
+    # copy does. Without this the handoff would look for a launcher in the temp
+    # folder and report a missing install.
+    shutil.copy2(HOOK_PATH.parent / "run-server.sh", folder / "run-server.sh")
     return client
 
 
@@ -56,6 +60,7 @@ HOOK_ENV_KEYS = (
     "PII_PORT",
     "PII_SERVER_MODE",
     "PII_SERVER_SCRIPT",
+    "PII_SERVER_LAUNCHER",
     "PII_SERVER_LOG",
     "PII_ACTION_MODE",
     "PII_LEVEL",

@@ -38,15 +38,16 @@ set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/../.." && pwd)"
 
-# The bash this project ships. Both are driven by the offline tests, so one trace
-# run covers them.
-TARGETS=("hooks-pii/hook/check.sh" "hooks-pii/install.sh")
+# The bash this project ships. All three are driven by the offline tests, so one
+# trace run covers them.
+TARGETS=("hooks-pii/hook/check.sh" "hooks-pii/hook/run-server.sh" "hooks-pii/install.sh")
 # The suites that need no model, which is also the set CI runs on a pull request.
 # Deliberately not test_*.py: test_privacy_filter and test_redact_torch need torch and
 # onnxruntime, so they would either crawl or fail on a runner without them.
 TEST_PATTERNS=(
     "test_hook_*.py"
     "test_install.py"
+    "test_launcher.py"
     "test_answer.py"
     "test_rules_engine.py"
     "test_server.py"
@@ -100,8 +101,9 @@ echo
 grep -ao 'COV:[^:]*:[0-9]*:' "$TRACE" 2>/dev/null \
   | sed -e 's/^COV://' -e 's/:$//' \
         -e 's|^.*/hooks-pii/||' \
-  | grep -E '^(hook/check\.sh|install\.sh):' \
+  | grep -E '^(hook/check\.sh|hook/run-server\.sh|install\.sh):' \
   | sed -e 's|^hook/check\.sh:|hooks-pii/hook/check.sh:|' \
+        -e 's|^hook/run-server\.sh:|hooks-pii/hook/run-server.sh:|' \
         -e 's|^install\.sh:|hooks-pii/install.sh:|' \
   | sort -u > "$HITS_GOT"
 

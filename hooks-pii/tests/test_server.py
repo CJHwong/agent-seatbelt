@@ -246,8 +246,9 @@ class ScanQueueTests(TestCase):
             for waiter in waiters:
                 waiter.start()
             self.assertTrue(wait_until(lambda: queue.waiting == 2))
-            with self.assertRaises(PII_SERVER.HookError), queue.hold():
+            with self.assertRaises(PII_SERVER.HookError) as raised, queue.hold():
                 taken.append("fourth")
+        self.assertIn("2 callers already wait", raised.exception.detail)
         for waiter in waiters:
             waiter.join(timeout=5)
         self.assertEqual(sorted(taken), ["second", "third"])
@@ -721,7 +722,7 @@ class HandlerRequestTests(TestCase):
         self.assertEqual(payload["spans"], [])
 
     def test_a_crowd_of_callers_shares_one_scan_slot(self) -> None:
-        """One scan runs, one waits, the rest are refused. The model never runs two."""
+        """One scan runs, four wait, the rest are refused. The model never runs two."""
         release = threading.Event()
         entered = threading.Event()
 
@@ -754,13 +755,13 @@ class HandlerRequestTests(TestCase):
         first = threading.Thread(target=ask, args=(0,))
         first.start()
         self.assertTrue(entered.wait(timeout=5), "the first scan never started")
-        rest = [threading.Thread(target=ask, args=(index,)) for index in range(1, 4)]
+        rest = [threading.Thread(target=ask, args=(index,)) for index in range(1, 6)]
         for caller in rest:
             caller.start()
-        # The two refusals answer without touching the model, so they land while the
-        # holder is still inside predict. The waiter cannot: it waits for the slot.
+        # The refusal answers without touching the model, so it lands while the
+        # holder is still inside predict. The four waiters cannot: they wait.
         self.assertTrue(
-            wait_until(lambda: len(answers) == 2), "the queue never refused anyone"
+            wait_until(lambda: len(answers) == 1), "the queue never refused anyone"
         )
         release.set()
         for caller in rest:
@@ -770,7 +771,7 @@ class HandlerRequestTests(TestCase):
         self.assertEqual(held_model.peak, 1)
         served = [item for item in answers if item[1] == 200]
         refused = [item for item in answers if item[1] == 503]
-        self.assertEqual((len(served), len(refused)), (2, 2))
+        self.assertEqual((len(served), len(refused)), (5, 1))
         self.assertEqual(
             sorted(
                 (index, [span["text"] for span in payload["spans"]])
@@ -779,7 +780,7 @@ class HandlerRequestTests(TestCase):
             sorted((item[0], [f"request {item[0]}"]) for item in served),
         )
         for _, _, payload in refused:
-            self.assertIn("waits for it", payload["error"])
+            self.assertIn("4 callers already wait for it", payload["error"])
 
     def test_lock_is_released_when_the_model_raises(self) -> None:
         class ExplodingModel:
@@ -919,6 +920,35 @@ class HandlerRequestTests(TestCase):
 
     def test_hook_refuses_an_unparsable_payload(self) -> None:
         self.assertEqual(self.post_hook(b"{not json"), (422, ""))
+
+    def test_a_hook_scan_is_logged_without_its_text(self) -> None:
+        payload = json.dumps(
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "tool_use_id": "toolu_01ABC",
+                "tool_response": {"stdout": "nothing sensitive here"},
+            }
+        ).encode()
+        self.assertEqual(self.post_hook(payload)[0], 200)
+
+        log = self.server_log.getvalue()
+        self.assertRegex(
+            log,
+            r"scan \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+            r" event=PostToolUse tool=Bash id=toolu_01ABC status=200",
+        )
+        self.assertNotIn("nothing sensitive here", log)
+
+    def test_a_refused_hook_call_is_logged_with_its_status(self) -> None:
+        payload = b'{"hook_event_name": "PostToolUse" broken'
+        self.assertEqual(self.post_hook(payload)[0], 422)
+
+        self.assertRegex(
+            self.server_log.getvalue(),
+            r"scan \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+            r" event=- tool=- id=- status=422",
+        )
 
     def test_hook_refuses_a_payload_far_above_the_cap_before_the_read(self) -> None:
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)

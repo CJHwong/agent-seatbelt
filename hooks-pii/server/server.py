@@ -1,19 +1,4 @@
-# /// script
-# # coremltools ships its Core ML bindings for Python 3.13 at most; on 3.14 tagger
-# # mode loses the Neural Engine and falls back to the CPU.
-# requires-python = ">=3.11,<3.14"
-# dependencies = [
-#     "ai-edge-litert>=2.0",
-#     "coremltools>=8; sys_platform == 'darwin' and platform_machine == 'arm64'",
-#     "huggingface_hub>=0.23,<2",
-#     "onnxruntime>=1.17",
-#     "tokenizers>=0.15",
-#     "numpy>=1.24",
-#     "torch>=2.2,<3",
-#     "transformers>=4.40,<6",
-# ]
-# ///
-"""Local PII server with Redact as the default mode.
+"""Local PII server with mode-specific model backends.
 
 `redact` runs the published LiteRT graph, which a fresh install can download.
 `redact-torch` runs the checkpoint that release no longer publishes, for a host
@@ -39,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from answer import HookError, Policy, answer, code_version
+from answer import HookError, Policy, answer, code_version, scan_record
 
 SUPPORTED_MODES = ("redact", "redact-torch", "openai", "rules", "tagger")
 DEFAULT_MODE = "tagger"
@@ -83,14 +68,20 @@ def scan_max_chars() -> int:
     return configured if configured > 0 else DEFAULT_SCAN_MAX_CHARS
 
 
+# How many callers may wait behind the running scan. Most scans take milliseconds, so a
+# short wait costs little. One waiter refused a third parallel call in about 7% of the
+# scans on a host that runs many agents at once, and a refused call goes unscanned.
+SCAN_QUEUE_DEPTH = 4
+
+
 class ScanQueue:
-    """One scan runs, one waits, and anyone past that is refused instead of queued.
+    """One scan runs, a few wait, and anyone past that is refused instead of queued.
 
     The model saturates the machine on its own: three concurrent 1 MB scans measured
-    slower in total than one, so a scan makes no progress beside another. A queue
-    would only move that wait into the caller, and the hook waits 5 s for its answer.
-    A caller queued behind one full scan already risks reporting a live server as
-    unavailable. Refusing at once keeps every failure of this server honest.
+    slower in total than one, so a scan makes no progress beside another. A few callers
+    may wait, because a refused call goes unscanned and most scans take milliseconds.
+    Past that, a caller could outlast the hook's 5 s budget and still get no answer, so
+    refusing at once keeps every failure of this server honest.
     """
 
     def __init__(self, depth: int = 1) -> None:
@@ -111,10 +102,12 @@ class ScanQueue:
         with self.free:
             if self.active > 0:
                 if self.waiting >= self.depth:
-                    raise HookError(
-                        503,
-                        f"a scan is running and {self.waiting} caller already waits for it",
+                    waiters = (
+                        "1 caller already waits"
+                        if self.waiting == 1
+                        else f"{self.waiting} callers already wait"
                     )
+                    raise HookError(503, f"a scan is running and {waiters} for it")
                 self.waiting += 1
                 # No timeout: the caller's own budget ends a request it has given up
                 # on, and the queue cannot grow past depth, so this waits for one scan.
@@ -225,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
     model: Any
     mode: str
     version = ""
-    scans = ScanQueue()
+    scans = ScanQueue(depth=SCAN_QUEUE_DEPTH)
     timeout = HANDLER_TIMEOUT_SECONDS
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -291,6 +284,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_text(413, "")
             return
         payload = self.rfile.read(length) if length > 0 else b""
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         policy = Policy.from_headers(self.headers, self.mode)
         # The mode may not have a cheap layer at all: the redact and openai backends
         # carry no rules, and a text past the cap is refused for them.
@@ -300,8 +294,10 @@ class Handler(BaseHTTPRequestHandler):
                 payload, policy, self.mode, scan_max_chars(), self._detect, rules_only
             )
         except HookError as error:
+            self.log_message("%s", scan_record(payload, error.status, stamp))
             self._send_text(error.status, error.detail)
             return
+        self.log_message("%s", scan_record(payload, 200, stamp))
         self._send_text(200, body)
 
     def do_POST(self):

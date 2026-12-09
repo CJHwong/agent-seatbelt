@@ -13,6 +13,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -754,6 +755,21 @@ class AutostartHarness(HookRunner):
         environment.update(overrides)
         return environment
 
+    def installed_launcher(self, mode: str) -> Path:
+        """A launcher in the installed layout, with one empty requirements file.
+
+        The real requirements file would make uv install the mode's model
+        dependencies. An empty one keeps the test offline while the real launcher
+        and the real uv command line still run.
+        """
+        temporary = tempfile.TemporaryDirectory(prefix="pii-launcher.")
+        self.addCleanup(temporary.cleanup)
+        folder = Path(temporary.name)
+        shutil.copy2(HOOK_PATH.parent / "run-server.sh", folder / "run-server.sh")
+        shutil.copy2(FAKE_SERVER_PATH, folder / "server.py")
+        (folder / f"requirements-{mode}.txt").write_text("")
+        return folder / "run-server.sh"
+
 
 class AutostartTests(AutostartHarness):
     """The hook brings the detector up on a cold port."""
@@ -774,7 +790,9 @@ class AutostartTests(AutostartHarness):
             "prompt",
             {"prompt": "send this secret"},
             action_mode="block",
-            extra_env=self.start_env(),
+            extra_env=self.start_env(
+                PII_SERVER_LAUNCHER=str(self.installed_launcher("redact"))
+            ),
             server_mode="redact",
         )
 
@@ -867,6 +885,18 @@ class AutostartTests(AutostartHarness):
 
         context = hook_output["hookSpecificOutput"]["additionalContext"]
         self.assertIn("was not found", context)
+
+    def test_missing_launcher_fails_closed(self) -> None:
+        """The launcher ships with the install, so its absence is a broken copy."""
+        hook_output = self.run_hook(
+            "prompt",
+            {"prompt": "send this secret"},
+            action_mode="warn",
+            extra_env=self.start_env(PII_SERVER_LAUNCHER="/nonexistent/run-server.sh"),
+        )
+
+        context = hook_output["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("was not found; reinstall hooks-pii", context)
 
     def test_server_that_never_becomes_healthy_fails_closed(self) -> None:
         """The default wait is 40 s, so this test shortens it to one."""

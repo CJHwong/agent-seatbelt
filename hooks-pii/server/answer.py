@@ -468,3 +468,29 @@ def block_response(reason: str, emit_mode: str) -> str:
     else:
         decision = {"decision": "block", "reason": reason}
     return jq_json(decision) + "\n"
+
+
+def scan_record(payload: bytes, status: int, stamp: str) -> str:
+    """One log line for a hook call: when, which event and tool, which call, what status.
+
+    It names the call by the id Claude Code writes into the transcript, so a transcript
+    record can be matched to a scan. It never holds hook text. A field the payload lacks
+    prints as a dash, and a character outside the id alphabet prints as an underscore, so
+    one payload cannot split the line.
+    """
+    try:
+        document = json.loads(payload.decode("utf-8", "replace"))
+    except ValueError:
+        document = None
+    fields = document if isinstance(document, dict) else {}
+
+    def field(name: str) -> str:
+        value = fields.get(name)
+        if not isinstance(value, str) or not value:
+            return "-"
+        return re.sub(r"[^A-Za-z0-9_.:-]", "_", value)[:80]
+
+    return (
+        f"scan {stamp} event={field('hook_event_name')} tool={field('tool_name')}"
+        f" id={field('tool_use_id')} status={status}"
+    )

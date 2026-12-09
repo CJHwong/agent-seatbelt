@@ -71,9 +71,14 @@ SERVER_FILES = (
     "rules/tagger_rules.py",
     "rules/secrets.py",
     "rules/cl100k_base.tokens.gz",
+    "requirements-tagger.txt",
+    "requirements-openai.txt",
+    "requirements-redact.txt",
+    "requirements-redact-torch.txt",
 )
 HOOK_FILES = {
     **{name: f"server/{name}" for name in SERVER_FILES},
+    "run-server.sh": "hook/run-server.sh",
     "check.sh": "hook/check.sh",
 }
 
@@ -268,6 +273,27 @@ class InstallerHarness(unittest.TestCase):
                 with contextlib.suppress(OSError):
                     os.kill(int(pid), 15)
 
+    def write_fake_uv(self, record: Path) -> None:
+        """A uv that records its command line, then runs the server it was given.
+
+        The pilot test must not resolve a model's real dependencies, and it must
+        still prove the installer starts the server through the launcher's uv
+        command. `--with-requirements <file> <script> [args...]` is that command.
+        """
+        uv = self.fake_bin / "uv"
+        uv.write_text(
+            f"""#!{sys.executable}
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_UV_RECORD"], "w") as record:
+    json.dump(args, record)
+at = args.index("--with-requirements")
+script = args[at + 2]
+os.execv(sys.executable, [sys.executable, script, *args[at + 3:]])
+"""
+        )
+        uv.chmod(0o755)
+
     def installed_dir(self) -> Path:
         return self.home / ".claude" / "hooks" / "pii"
 
@@ -308,6 +334,13 @@ class InstalledFileTests(InstallerHarness):
         self.run_installer("--no-codex")
 
         self.assertTrue(os.access(self.installed_dir() / "check.sh", os.X_OK))
+
+    def test_the_launcher_is_executable(self) -> None:
+        """check.sh invokes it with bash, but a direct start should work too."""
+        self.add_agent("claude")
+        self.run_installer("--no-codex")
+
+        self.assertTrue(os.access(self.installed_dir() / "run-server.sh", os.X_OK))
 
     def test_the_installed_files_are_this_checkout(self) -> None:
         """A copy that silently differs from the source is the failure to catch."""
@@ -1562,6 +1595,8 @@ sys.exit(fake.main())
         self.add_agent("claude")
         port = free_port()
         self.addCleanup(self.reap, port)
+        record = self.home / "uv-args.json"
+        self.write_fake_uv(record)
 
         result = self.run_installer(
             "--no-codex",
@@ -1571,12 +1606,20 @@ sys.exit(fake.main())
                 "PII_PORT": str(port),
                 "PII_SERVER_MODE": "redact",
                 "FAKE_PII_RESPONSE": self.SPAN_RESPONSE,
+                "FAKE_UV_RECORD": str(record),
             },
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("resolving deps + loading the redact model", result.stdout)
         self.assertIn("server warm, smoke test flagged 1 span(s)", result.stdout)
+        args = json.loads(record.read_text())
+        self.assertEqual(args[:4], ["run", "--no-project", "--python", ">=3.11,<3.14"])
+        self.assertEqual(args[4], "--with-requirements")
+        self.assertEqual(Path(args[5]).name, "requirements-redact.txt")
+        self.assertEqual(Path(args[6]).name, "server.py")
+        self.assertEqual(args.index("--mode"), 7)
+        self.assertEqual(args[8], "redact")
 
     def test_pilot_reports_a_server_that_flagged_nothing(self) -> None:
         """A server that answers but finds nothing is a misconfiguration, not a pass."""
