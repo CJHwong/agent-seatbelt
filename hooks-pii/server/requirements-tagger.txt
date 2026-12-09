@@ -1,0 +1,6 @@
+# The default backend. Core ML is installed only on Apple Silicon; other hosts use ONNX.
+numpy>=1.24,<3
+onnxruntime>=1.17
+tokenizers>=0.15,<1
+huggingface_hub>=0.23,<2
+coremltools>=8; sys_platform == "darwin" and platform_machine == "arm64"

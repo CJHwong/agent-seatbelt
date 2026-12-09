@@ -22,7 +22,7 @@ sixth.
 Select it:
 
 ```bash
-PII_SERVER_MODE=redact uv run hooks-pii/server/server.py --port 9123
+bash hooks-pii/hook/run-server.sh redact --port 9123
 ```
 
 Select the checkpoint backend, which needs `~/.cache/redact/redact.pt` and an
@@ -30,7 +30,7 @@ accelerator. It selects NVIDIA `cuda` first, then Apple Metal Performance Shader
 (`mps`), and fails if no accelerator exists:
 
 ```bash
-PII_SERVER_MODE=redact-torch REDACT_DEVICE=mps uv run hooks-pii/server/server.py --port 9123
+REDACT_DEVICE=mps bash hooks-pii/hook/run-server.sh redact-torch --port 9123
 ```
 
 Check the selected device:
@@ -50,18 +50,18 @@ The health response identifies the active mode and device:
 Select OpenAI as the secondary mode. Stop the existing server before changing modes on the same port:
 
 ```bash
-PII_SERVER_MODE=openai uv run hooks-pii/server/server.py --mode openai --port 9123
+bash hooks-pii/hook/run-server.sh openai --port 9123
 ```
 
 Select the rules-only mode on a machine with no accelerator, or one too slow for the model:
 
 ```bash
-PII_SERVER_MODE=rules uv run hooks-pii/server/server.py --mode rules --port 9123
+bash hooks-pii/hook/run-server.sh rules --port 9123
 ```
 
 Rules mode runs the deterministic checks only. It loads no checkpoint and uses no accelerator. It reports `{"status":"ok","mode":"rules","device":"cpu"}`. It finds secrets, account numbers, emails, phone numbers, URLs, IP addresses, and dates. It does not find person names or postal addresses, because those need the neural model. On the 25-case fixture it scores 21 of 25; the four misses are the two person-name and two address cases.
 
-Rules mode needs no dependencies. `server.py` imports the standard library alone, so the hook starts it with the system `python3` instead of `uv run`. That avoids resolving the script's declared model dependencies, which include torch. The other two modes still start under `uv run`.
+Rules mode needs no dependencies. `server.py` imports the standard library alone, so the launcher runs it on the system `python3`. Every model mode goes through the same launcher, which resolves only that mode's requirements file through `uv`: `requirements-tagger.txt`, `requirements-openai.txt`, `requirements-redact.txt`, or `requirements-redact-torch.txt`. Tagger startup therefore does not install torch. Run the server through `run-server.sh`: `server.py` carries no inline dependency list, so a bare `uv run server.py` has no model packages to import.
 
 In `redact-torch` the neural model runs on the selected accelerator. Tokenization, deterministic checks, and span cleanup run on the CPU, and so does everything in `redact`, whose graph is CPU only. Configure the mode with `REDACT_CACHE_DIR`, `REDACT_MIN_SCORE`, `REDACT_BATCH_SIZE` (`redact-torch` only, because the LiteRT graph cannot batch), `REDACT_MAX_TOKENS`, `REDACT_CHUNK_OVERLAP_TOKENS`, and `REDACT_MAX_INPUT_TOKENS`.
 
@@ -105,7 +105,7 @@ On first use it downloads `model.int8.onnx` (36 MB), or `model.onnx` with
 the release commit:
 
 ```bash
-uv run hooks-pii/server/server.py --mode tagger --port 9123
+bash hooks-pii/hook/run-server.sh tagger --port 9123
 ```
 
 To run your own export, point `PII_TAGGER_DIR` at a folder that holds the same files.
@@ -118,7 +118,7 @@ spans match the fp32 network's on all but 93 of 33,479 comparison rows. The int8
 differs on 1,963. Everywhere else, and whenever Core ML fails to load, the server runs
 the int8 graph on the CPU with onnxruntime, reports `"device":"cpu"`, and logs why Core ML
 failed. `PII_TAGGER_FP32=1` always runs the fp32 graph on the CPU. coremltools ships its
-Core ML bindings for Python 3.13 at most, so the server script asks uv for Python 3.13 or
+Core ML bindings for Python 3.13 at most, so the launcher asks uv for Python 3.13 or
 older.
 
 The same requests to a server on each runtime, p50 and p95 per request (lower is better):

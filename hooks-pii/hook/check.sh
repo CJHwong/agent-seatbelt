@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PII scanner hook — works for Claude Code, Codex, and UserPromptSubmit.
-# Auto-starts the local ONNX int8 server on first call, fail-open on any error.
+# Auto-starts the selected local PII server on first call, fail-open on any error.
 #
 # Usage: check.sh --mode <mode>
 #   prompt           UserPromptSubmit (Claude Code + Codex)
@@ -32,6 +32,9 @@
 #   what keeps a scan inside the 5 s this script waits for an answer.
 # PII_MAX_BODY_BYTES (default: 2097152, on the server):
 #   the largest request body the server reads. It guards memory, not the scan.
+# PII_SERVER_LAUNCHER (default: run-server.sh beside this script):
+#   the one launcher that starts the selected mode. Rules mode uses python3; every
+#   model mode resolves only its own requirements file through uv.
 # PII_START_WAIT_SECONDS (default: 40):
 #   how long a cold start may take before the hook calls the server dead. A slower
 #   machine raises it, and it must stay under a minute.
@@ -51,6 +54,8 @@ done
 PORT="${PII_PORT:-9123}"
 HOST="127.0.0.1"
 SERVER_SCRIPT="${PII_SERVER_SCRIPT:-$HOME/.claude/hooks/pii/server.py}"
+HOOK_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SERVER_LAUNCHER="${PII_SERVER_LAUNCHER:-$HOOK_DIR/run-server.sh}"
 SERVER_MODE="${PII_SERVER_MODE:-tagger}"
 HEALTH="http://$HOST:$PORT/health"
 HOOK="http://$HOST:$PORT/hook"
@@ -388,35 +393,38 @@ start_server() {
 
     if mkdir "$LOCK" 2>/dev/null; then
         mkdir -p "$(dirname "$SERVER_LOG")"
-        # Rules mode imports the standard library only, so it runs on the system
-        # python3. uv would resolve the script's declared model dependencies and
-        # install torch for a mode that never loads it.
+        # One launcher for both startup paths, so check.sh and the installer cannot
+        # drift. Rules mode runs on the system python3; each model mode resolves only
+        # its own requirements file through uv.
         if [ "$SERVER_MODE" = "rules" ]; then
             command -v python3 >/dev/null 2>&1 || {
                 rmdir "$LOCK" 2>/dev/null || true
                 detector_failure "python3 is not available"
             }
-            launcher=(python3)
         else
             command -v uv >/dev/null 2>&1 || {
                 rmdir "$LOCK" 2>/dev/null || true
                 detector_failure "uv is not available"
             }
-            launcher=(uv run)
         fi
         [ -f "$SERVER_SCRIPT" ] || {
             rmdir "$LOCK" 2>/dev/null || true
             detector_failure "$SERVER_SCRIPT was not found"
         }
-        nohup "${launcher[@]}" "$SERVER_SCRIPT" --port "$PORT" --mode "$SERVER_MODE" >"$SERVER_LOG" 2>&1 </dev/null &
+        [ -f "$SERVER_LAUNCHER" ] || {
+            rmdir "$LOCK" 2>/dev/null || true
+            detector_failure "$SERVER_LAUNCHER was not found; reinstall hooks-pii"
+        }
+        nohup bash "$SERVER_LAUNCHER" "$SERVER_MODE" "$SERVER_SCRIPT" --port "$PORT" >"$SERVER_LOG" 2>&1 </dev/null &
         disown
     fi
 
     # The model is slow to arrive, so a cold start waits far longer than a request
     # does. On an M1 Pro the tagger answers /health about 24 s after the port opens: uv
-    # resolves the script's dependencies, then the model loads and Core ML compiles its
-    # shapes. The old 10 s budget lost that race by more than half, so the first call on
-    # a cold port reported a healthy server as dead and left its content unscanned.
+    # resolves the selected mode's dependencies, then the model loads and Core ML
+    # compiles its shapes. The old 10 s budget lost that race by more than half, so the
+    # first call on a cold port reported a healthy server as dead and left its content
+    # unscanned.
     for _ in $(seq 1 "$START_WAIT_POLLS"); do
         health_ok && break
         sleep 0.25

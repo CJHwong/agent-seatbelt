@@ -8,6 +8,7 @@ The fixture at `tests/test-cases.jsonl` covers 25 cases across all label categor
 ./evals/run-tests.py                                          # detector accuracy, needs a live server
 python3 -m unittest discover -s tests -p 'test_hook_*.py'     # the shell hook, no model needed
 python3 -m unittest discover -s tests -p 'test_install.py'    # the installer, no model needed
+python3 -m unittest discover -s tests -p 'test_launcher.py'   # the server launcher, no model needed
 bash tests/coverage.sh                                        # line coverage for the shipped bash
 uv run --with coverage python -m coverage run --branch --source=. \
     -m unittest discover -s tests -p 'test_*.py'              # branch coverage, Python side
@@ -32,7 +33,7 @@ CI installs the current CLI release on purpose, because noticing a hook contract
 
 Measured on Claude Code 2.1.276: PreToolUse refuses on a nested `permissionDecision`, on a top-level `decision`, and on exit code 2. The hook emits the nested form because Claude Code documents it, not because the other two fail. One consequence is worth knowing: Claude Code asks the provider for a session title before any hook runs, and that call carries the prompt text, so a blocked prompt still reaches the provider once. The turn never starts, which is the guarantee the hook offers.
 
-`coverage.sh` covers every shipped bash file, `hook/check.sh` and `install.sh`, on lines only, and applies `PII_COV_FLOOR` to **each file** rather than to the total: a total lets one file improve while another regresses and still passes, which is the opposite of a ratchet. Set `PII_COV_FLOOR=100` in CI, and `PII_COV_DETAIL=1` to list the uncovered lines.
+`coverage.sh` covers every shipped bash file, `hook/check.sh`, `hook/run-server.sh` and `install.sh`, on lines only, and applies `PII_COV_FLOOR` to **each file** rather than to the total: a total lets one file improve while another regresses and still passes, which is the opposite of a ratchet. Set `PII_COV_FLOOR=100` in CI, and `PII_COV_DETAIL=1` to list the uncovered lines.
 
 Measure branch coverage, not only lines. Lines reached hide a guard whose false arm no test ever takes: a rule can be 100% covered and still be broken for the most common input of its kind, because a guard that always evaluates true is still a reached line. That is not hypothetical. It happened here, to the phone rule, which was fully covered and dropped every phone number at the end of a sentence. The column to watch is `BrPart`.
 

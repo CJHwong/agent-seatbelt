@@ -25,6 +25,7 @@ from answer import (
     hook_text,
     mask,
     parse,
+    scan_record,
 )
 
 # A documented example key, not a real one. Named so a test can spell the text out
@@ -498,6 +499,58 @@ class AnswerTests(unittest.TestCase):
         span = {**KEY_SPAN, "text": "AKIA\x7f" + "Q3EGRZ7MXN2PLW4T"}
         stdout, _ = run({"prompt": "x"}, [span])
         self.assertNotIn("\x7f", stdout)
+
+
+class ScanRecordTests(unittest.TestCase):
+    """The one line the server logs per hook call, and what it must never carry."""
+
+    STAMP = "2026-12-09T10:00:00Z"
+
+    def test_it_names_the_call_without_the_scanned_text(self) -> None:
+        payload = json.dumps(
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "tool_use_id": "toolu_01ABC",
+                "tool_response": {"stdout": "send " + KEY_TEXT},
+            }
+        ).encode()
+
+        line = scan_record(payload, 200, self.STAMP)
+
+        self.assertEqual(
+            line,
+            "scan 2026-12-09T10:00:00Z event=PostToolUse tool=Bash"
+            " id=toolu_01ABC status=200",
+        )
+        self.assertNotIn(KEY_TEXT, line)
+
+    def test_a_missing_or_non_string_field_prints_a_dash(self) -> None:
+        payload = json.dumps({"tool_name": "", "tool_use_id": 17}).encode()
+
+        self.assertEqual(
+            scan_record(payload, 413, self.STAMP),
+            "scan 2026-12-09T10:00:00Z event=- tool=- id=- status=413",
+        )
+
+    def test_an_identifier_is_sanitized_and_capped(self) -> None:
+        hostile = "line\nbreak " + "x" * 200 + "!"
+
+        line = scan_record(json.dumps({"tool_use_id": hostile}).encode(), 502, "t")
+
+        identifier = line.split(" id=")[1].split(" status=")[0]
+        self.assertEqual(len(identifier), 80)
+        self.assertNotIn("\n", line)
+        self.assertNotIn(" ", identifier)
+        self.assertTrue(identifier.startswith("line_break_"))
+
+    def test_an_unparsable_or_unexpected_payload_prints_dashes(self) -> None:
+        for payload in (b"{not json", b"[]", b"\xff"):
+            with self.subTest(payload=payload):
+                self.assertEqual(
+                    scan_record(payload, 422, "t"),
+                    "scan t event=- tool=- id=- status=422",
+                )
 
 
 if __name__ == "__main__":

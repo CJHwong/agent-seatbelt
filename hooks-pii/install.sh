@@ -14,9 +14,9 @@
 # terminal. With no terminal and no -y, it refuses before it writes anything.
 #
 # A server already running on the port is stopped, so the new files take effect.
-# Before wiring, a pilot run resolves uv deps and starts the selected model, then
-# leaves the server warm so the first agent session skips the cold start. The
-# server is a shared singleton on 127.0.0.1:9123 that both agents reuse.
+# Before wiring, a pilot run resolves the selected mode's uv deps and starts the
+# model, then leaves the server warm so the first agent session skips the cold
+# start. The server is a shared singleton on 127.0.0.1:9123 that both agents reuse.
 #
 # Everything is installed to ~/.claude/hooks/pii/ regardless of agent. Both agents reference that path.
 # An install from before that folder is moved into it, and its old files are removed.
@@ -33,6 +33,7 @@ PII_DIR="$HOOKS_DIR/pii"
 SERVER_DEST="$PII_DIR/server.py"
 NATIVE_DEST="$PII_DIR/rules/pii_rules_native.abi3.so"
 CHECK_DEST="$PII_DIR/check.sh"
+LAUNCHER_DEST="$PII_DIR/run-server.sh"
 CLIENT_DEST="$PII_DIR/hook"
 # The server's files, at the same path under server/ in the repo and under $PII_DIR.
 SERVER_FILES=(
@@ -41,6 +42,8 @@ SERVER_FILES=(
     detectors/privacy_filter.py detectors/tagger.py
     rules/__init__.py rules/engine.py rules/tagger_rules.py rules/secrets.py
     rules/cl100k_base.tokens.gz
+    requirements-tagger.txt requirements-openai.txt
+    requirements-redact.txt requirements-redact-torch.txt
 )
 # What an install before $PII_DIR put in $HOOKS_DIR. Removed once the hooks point at
 # $PII_DIR, and nothing else in $HOOKS_DIR is touched.
@@ -187,6 +190,11 @@ done
 curl -fsSL "$REPO_BASE/hook/check.sh" -o "$CHECK_DEST"
 chmod +x "$CHECK_DEST"
 echo "Installed: $CHECK_DEST"
+# The one launcher both startup paths call. It and the requirements files are what
+# keep a mode's dependencies to that mode, so tagger startup does not install torch.
+curl -fsSL "$REPO_BASE/hook/run-server.sh" -o "$LAUNCHER_DEST"
+chmod +x "$LAUNCHER_DEST"
+echo "Installed: $LAUNCHER_DEST"
 
 # The release carries one native build per OS and CPU. Any other platform keeps
 # the Python engine, which returns the same spans, only slower.
@@ -351,13 +359,14 @@ wire_agent() {
 start_pilot_server() {
     mkdir -p "$(dirname "$SERVER_LOG")"
     if [ "$SERVER_MODE" = "rules" ]; then
-        # Rules mode needs no dependencies, so it runs on the system python3.
+        # Rules mode needs no dependencies, so the launcher runs the system python3.
         echo "  starting the rules server on python3 (no dependencies to resolve)..."
-        nohup python3 "$SERVER_DEST" --port "$PORT" --mode "$SERVER_MODE" >"$SERVER_LOG" 2>&1 </dev/null &
     else
         echo "  resolving deps + loading the $SERVER_MODE model (one-time)..."
-        nohup uv run "$SERVER_DEST" --port "$PORT" --mode "$SERVER_MODE" >"$SERVER_LOG" 2>&1 </dev/null &
     fi
+    # The same launcher check.sh calls, so the pilot and the hook cannot start a
+    # mode differently.
+    nohup bash "$LAUNCHER_DEST" "$SERVER_MODE" "$SERVER_DEST" --port "$PORT" >"$SERVER_LOG" 2>&1 </dev/null &
     disown
 }
 
