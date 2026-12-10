@@ -171,7 +171,7 @@ The hook returns `continue: true` and keeps the current block response unchanged
 }
 ```
 
-Use `PII_ACTION_MODE=warn` for gradual adoption, observation, or agent-assisted remediation. Use `PII_ACTION_MODE=block` for the hard boundary.
+Use `PII_ACTION_MODE=warn` to report matches. Use `PII_ACTION_MODE=block` to reject matches. A scanner failure still lets the request continue with a warning.
 
 ## Per-prompt bypass
 
@@ -215,7 +215,7 @@ All env vars override defaults; set them in your shell or the hook's env:
 | `PII_ALLOW_BYPASS` | `1` | `1` enables the `pii:off` prompt prefix; `0` disables it, for deployments where more than one person can reach the agent |
 | `PII_ACTION_MODE` | `warn` | `warn` to allow input with agent context or `block` to reject input |
 | `PII_SERVER_MODE` | `tagger` | `tagger`, `redact` (LiteRT graph), `redact-torch` (checkpoint), `openai`, or `rules` |
-| `PII_PORT` | `9123` | local server port |
+| `PII_PORT` | unset | opt in to the legacy TCP detector at this loopback port. Set it only for a trusted local detector. The default uses an owner-only Unix socket under `TMPDIR` |
 | `PII_SERVER_SCRIPT` | `~/.claude/hooks/pii/server.py` | server script path |
 | `PII_SERVER_LAUNCHER` | `run-server.sh` beside `check.sh` | the one launcher both startup paths call; rules mode uses `python3`, every model mode resolves only its own requirements file through `uv` |
 | `PII_SERVER_LOG` | `~/.cache/pii/server.log` | server log path |

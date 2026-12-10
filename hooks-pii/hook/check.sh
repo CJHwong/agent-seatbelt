@@ -51,18 +51,25 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-PORT="${PII_PORT:-9123}"
+PORT="${PII_PORT:-}"
 HOST="127.0.0.1"
 SERVER_SCRIPT="${PII_SERVER_SCRIPT:-$HOME/.claude/hooks/pii/server.py}"
 HOOK_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_LAUNCHER="${PII_SERVER_LAUNCHER:-$HOOK_DIR/run-server.sh}"
 SERVER_MODE="${PII_SERVER_MODE:-tagger}"
-HEALTH="http://$HOST:$PORT/health"
-HOOK="http://$HOST:$PORT/hook"
-# Per user and per port. The old fixed /tmp/pii-server.starting was shared by every
-# session and every user on the host, so a second one skipped its own start, waited
-# out the full health poll, and then failed closed.
-LOCK="${TMPDIR:-/tmp}/pii-server.${EUID}.${PORT}.starting"
+if [ -n "$PORT" ]; then
+    ENDPOINT="http://$HOST:$PORT"
+    SERVER_ARGS=(--port "$PORT")
+    LOCK="${TMPDIR:-/tmp}/pii-server.${EUID}.${PORT}.starting"
+else
+    ENDPOINT="http://localhost"
+    SOCKET="${TMPDIR:-/tmp}/agent-seatbelt-${EUID}/pii.sock"
+    SOCKET_DIR="${SOCKET%/*}"
+    SERVER_ARGS=(--socket "$SOCKET")
+    LOCK="$SOCKET_DIR/starting"
+fi
+HEALTH="$ENDPOINT/health"
+HOOK="$ENDPOINT/hook"
 SERVER_LOG="${PII_SERVER_LOG:-$HOME/.cache/pii/server.log}"
 ACTION_MODE="${PII_ACTION_MODE:-warn}"
 # How long a cold start may take before the hook calls the server dead. On an M1 Pro
@@ -373,7 +380,22 @@ oversize_failure() {
     exit 0
 }
 
-health_json() { curl -sSf --max-time 0.5 "$HEALTH" 2>/dev/null; }
+private_socket_dir() {
+    [[ ! -L "$SOCKET_DIR" && -O "$SOCKET_DIR" ]] &&
+        [ -n "$(find "$SOCKET_DIR" -prune -type d -perm 700 2>/dev/null)" ]
+}
+
+detector_curl() {
+    if [ -n "$PORT" ]; then
+        curl -q --noproxy '*' "$@"
+    else
+        private_socket_dir && [[ ! -L "$SOCKET" && -O "$SOCKET" ]] &&
+            [ -n "$(find "$SOCKET" -prune -type s -perm 600 2>/dev/null)" ] || return 7
+        curl -q --noproxy '*' --unix-socket "$SOCKET" "$@"
+    fi
+}
+
+health_json() { detector_curl -sSf --max-time 0.5 "$HEALTH" 2>/dev/null; }
 health_ok() {
     health_json | jq -e --arg mode "$SERVER_MODE" \
         '.status == "ok" and .mode == $mode' >/dev/null 2>&1
@@ -381,6 +403,10 @@ health_ok() {
 
 # Start the server and wait for it. Runs only when nothing answered on the port.
 start_server() {
+    if [ -z "$PORT" ]; then
+        (umask 077; mkdir "$SOCKET_DIR") 2>/dev/null || true
+        private_socket_dir || detector_failure "the private detector directory is not owner-only"
+    fi
     current_health=$(health_json || true)
     current_status=$(printf '%s' "$current_health" | jq -r '.status // empty' 2>/dev/null || true)
     current_mode=$(printf '%s' "$current_health" | jq -r '.mode // "unknown"' 2>/dev/null || true)
@@ -415,7 +441,7 @@ start_server() {
             rmdir "$LOCK" 2>/dev/null || true
             detector_failure "$SERVER_LAUNCHER was not found; reinstall hooks-pii"
         }
-        nohup bash "$SERVER_LAUNCHER" "$SERVER_MODE" "$SERVER_SCRIPT" --port "$PORT" >"$SERVER_LOG" 2>&1 </dev/null &
+        nohup bash "$SERVER_LAUNCHER" "$SERVER_MODE" "$SERVER_SCRIPT" "${SERVER_ARGS[@]}" >"$SERVER_LOG" 2>&1 </dev/null &
         disown
     fi
 
@@ -451,13 +477,22 @@ installed_version() {
 # pii/server.py or the pii-server.py of an install before it. The status the caller
 # holds then stands.
 SERVER_PATTERN="pii([-_]|/)server\.py .*--port $PORT( |\$)"
+server_pids() {
+    if [ -n "$PORT" ]; then
+        pgrep -f "$SERVER_PATTERN" || true
+    else
+        ps -axww -o uid=,pid=,command= | awk -v uid="$EUID" -v suffix="--socket $SOCKET" '
+            $1 == uid && $0 ~ /pii([-_]|\/)server[.]py / &&
+                substr($0, length($0) - length(suffix) + 1) == suffix { print $2 }'
+    fi
+}
 stop_stale_server() {
     local current_health running expected pids
     current_health=$(health_json) || return 1
     running=$(jq -er 'select(.status == "ok") | .version // ""' <<<"$current_health" 2>/dev/null) || return 1
     expected=$(installed_version)
     [ -n "$expected" ] && [ "$running" != "$expected" ] || return 1
-    pids=$(pgrep -f "$SERVER_PATTERN" | tr '\n' ' ' || true)
+    pids=$(server_pids | tr '\n' ' ')
     [ -n "$pids" ] || return 1
     # shellcheck disable=SC2086 # one pid per word
     kill $pids 2>/dev/null || true
@@ -465,7 +500,7 @@ stop_stale_server() {
         health_json >/dev/null || return 0
         sleep 0.1
     done
-    detector_failure "the server on $HOST:$PORT runs older code than $SERVER_SCRIPT and did not stop; restart the server"
+    detector_failure "the detector runs older code than $SERVER_SCRIPT and did not stop; restart the server"
 }
 
 # One request does the whole check. The server extracts the text, runs the detector,
@@ -522,7 +557,7 @@ post_hook_tcp() {
 
 post_hook_curl() {
     curl_exit=0
-    response=$(curl -sS --max-time "$request_timeout_seconds" -w $'\n%{http_code}' -X POST "$HOOK" \
+    response=$(detector_curl -sS --max-time "$request_timeout_seconds" -w $'\n%{http_code}' -X POST "$HOOK" \
         -H 'Content-Type: application/json' \
         -H "X-Pii-Mode: $MODE" \
         -H "X-Pii-Level: $LEVEL" \
@@ -536,7 +571,9 @@ post_hook_curl() {
 }
 
 post_hook() {
-    post_hook_tcp 2>/dev/null || post_hook_curl
+    if [ -z "$PORT" ] || ! post_hook_tcp 2>/dev/null; then
+        post_hook_curl
+    fi
 }
 
 post_hook

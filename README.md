@@ -52,7 +52,7 @@ The wrapper auto-detects your git root, so running from `~/project/src/lib/` sti
 
 **Writes denied in project:** `.git/hooks/`, `.git/config`, `.mcp.json`, `.vscode/`, `.idea/`, and dotfile configs (`.bashrc`, `.zshrc`, `.gitconfig`).
 
-**Writes allowed:** your project dir (minus the above), `~/.claude/`, `~/.cache/uv/`, `~/.ollama/`, `~/.Trash/`, and system temp dirs. That's it.
+**Writes allowed:** your project directory, Claude session state, `~/.cache/uv/`, `~/.ollama/`, `~/.Trash/`, and system temp directories. The profile protects Claude settings, hooks, plugins, and `~/.claude.json`. Change those from an unsandboxed session.
 
 Network is fully open. Process execution, IPC, Mach are all allowed. This isn't trying to be a container. It's a file-level policy.
 

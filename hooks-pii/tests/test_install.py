@@ -93,7 +93,11 @@ CLIENT_FILE = "hook"
 # Stands in for the native hook command. It runs, which is all the installer checks.
 # Hands every call to check.sh in its own folder, as the real build does with a
 # call it cannot settle.
-RUNNABLE_CLIENT = '#!/bin/sh\nexec "$(dirname "$0")/check.sh" "$@"\n'
+RUNNABLE_CLIENT = (
+    "#!/bin/sh\n"
+    'if [ "$1" = --transport-version ]; then echo unix-v1; exit 0; fi\n'
+    'exec "$(dirname "$0")/check.sh" "$@"\n'
+)
 # A release from before the hook folder, with a server up: it answers a call it can
 # settle, and hands any other to pii-check.sh, which an install of these files no
 # longer has.
@@ -480,6 +484,20 @@ class NativeHookCommandTests(InstallerHarness):
         self.assertIn(
             "Could not install the native hook command for linux-x86_64", result.stderr
         )
+        script = self.installed_dir() / "check.sh"
+        self.assertEqual(
+            self.commands(self.settings(), "UserPromptSubmit"),
+            [f"{script} --mode prompt"],
+        )
+
+    def test_a_tcp_only_build_leaves_the_private_socket_script(self) -> None:
+        self.add_agent("claude")
+        self.release_client('#!/bin/sh\nexec "$(dirname "$0")/check.sh" "$@"\n')
+
+        result = self.run_installer("--no-codex", extra_env={"PII_PORT": ""})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.installed_dir() / CLIENT_FILE).exists())
         script = self.installed_dir() / "check.sh"
         self.assertEqual(
             self.commands(self.settings(), "UserPromptSubmit"),
