@@ -39,6 +39,7 @@ import tempfile
 import time
 import unittest
 
+from fake_pii_server import stop_socket_fixture
 from hook_harness import free_port
 
 
@@ -1226,6 +1227,45 @@ class PilotTests(InstallerHarness):
             check=False,
         )
         return json.loads(probe.stdout)["mode"] if probe.returncode == 0 else ""
+
+    def private_pilot(self, *, public_directory: bool = False):
+        self.add_agent("claude")
+        runtime = tempfile.TemporaryDirectory(prefix="pii-pilot-", dir="/tmp")
+        self.addCleanup(runtime.cleanup)
+        temp = Path(runtime.name).resolve()
+        socket_path = temp / f"agent-seatbelt-{os.geteuid()}" / "pii.sock"
+        if public_directory:
+            socket_path.parent.mkdir()
+            socket_path.parent.chmod(0o755)
+        pid_file = temp / "server.pid"
+        self.addCleanup(stop_socket_fixture, pid_file, socket_path)
+        result = self.run_installer(
+            "--no-codex",
+            pilot=True,
+            source=self.fake_source(),
+            extra_env={
+                "TMPDIR": str(temp),
+                "PII_PORT": "",
+                "PII_SERVER_MODE": "rules",
+                "FAKE_PII_RESPONSE": self.SPAN_RESPONSE,
+                "FAKE_PII_PID_FILE": str(pid_file),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result, socket_path
+
+    def test_pilot_starts_a_private_detector_by_default(self) -> None:
+        result, socket_path = self.private_pilot()
+
+        self.assertIn("rules server warm, smoke test flagged 1 span(s)", result.stdout)
+        self.assertEqual(socket_path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(socket_path.stat().st_mode & 0o777, 0o600)
+
+    def test_pilot_declines_a_shared_runtime_directory(self) -> None:
+        result, socket_path = self.private_pilot(public_directory=True)
+
+        self.assertIn("the detector runtime directory is not owner-only", result.stderr)
+        self.assertFalse(socket_path.exists())
 
     def test_pilot_restarts_a_running_server(self) -> None:
         """A running server keeps the code it started with, so it must stop."""
