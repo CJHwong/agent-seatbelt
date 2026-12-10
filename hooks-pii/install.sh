@@ -56,7 +56,20 @@ LEGACY_CHECK="$HOOKS_DIR/pii-check.sh"
 LEGACY_CLIENT="$HOOKS_DIR/pii-hook"
 CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 CODEX_HOOKS="$HOME/.codex/hooks.json"
-PORT="${PII_PORT:-9123}"
+PORT="${PII_PORT:-}"
+if [ -n "$PORT" ]; then
+    ENDPOINT="http://127.0.0.1:$PORT"
+    SERVER_LABEL="127.0.0.1:$PORT"
+    SERVER_ARGS=(--port "$PORT")
+    SERVER_LOCK="${TMPDIR:-/tmp}/pii-server.${EUID}.${PORT}.starting"
+else
+    ENDPOINT="http://localhost"
+    SOCKET="${TMPDIR:-/tmp}/agent-seatbelt-${EUID}/pii.sock"
+    SOCKET_DIR="${SOCKET%/*}"
+    SERVER_LABEL="$SOCKET"
+    SERVER_ARGS=(--socket "$SOCKET")
+    SERVER_LOCK="$SOCKET_DIR/starting"
+fi
 SERVER_LOG="${PII_SERVER_LOG:-$HOME/.cache/pii/server.log}"
 SERVER_MODE="${PII_SERVER_MODE:-tagger}"
 ACTION_MODE="${PII_ACTION_MODE:-warn}"
@@ -237,6 +250,7 @@ install_native
 # also proves the build hands off to check.sh: an unknown server mode is a call the
 # build gives to the script, and only the script answers "PII scanner skipped". A
 # release older than these files looks for a script under another name, and fails here.
+# The socket capability check also rejects the older client that defaults to TCP.
 HOOK_COMMAND="$CHECK_DEST"
 install_client() {
     local platform
@@ -247,6 +261,7 @@ install_client() {
     fi
     if curl -fsSL "$NATIVE_BASE/pii-hook-$platform" -o "$CLIENT_DEST.part" &&
         chmod +x "$CLIENT_DEST.part" &&
+        [ "$("$CLIENT_DEST.part" --transport-version </dev/null 2>/dev/null)" = "unix-v1" ] &&
         PII_SERVER_MODE=handoff-probe PII_SKIP_EVENT_PATH=/dev/null "$CLIENT_DEST.part" --mode prompt </dev/null 2>/dev/null |
         grep -q "PII scanner skipped"; then
         mv "$CLIENT_DEST.part" "$CLIENT_DEST"
@@ -366,14 +381,14 @@ start_pilot_server() {
     fi
     # The same launcher check.sh calls, so the pilot and the hook cannot start a
     # mode differently.
-    nohup bash "$LAUNCHER_DEST" "$SERVER_MODE" "$SERVER_DEST" --port "$PORT" >"$SERVER_LOG" 2>&1 </dev/null &
+    nohup bash "$LAUNCHER_DEST" "$SERVER_MODE" "$SERVER_DEST" "${SERVER_ARGS[@]}" >"$SERVER_LOG" 2>&1 </dev/null &
     disown
 }
 
 # Start the server once so uv deps and model loading happen now, not in the
 # user's first agent turn. Waits far longer than the hook's 10s, then smoke-tests
 # one known-PII string. Leaves the
-# server running — it's the same 127.0.0.1:$PORT singleton the hooks reuse.
+# server running for the hooks to reuse.
 # Sets PILOT_OK on success. Fail-soft: a miss here just means the first real
 # prompt pays the cold start, same as before this step existed.
 # The hash code_version in answer.py takes, as check.sh computes it: every .py file
@@ -383,41 +398,63 @@ installed_version() {
         shasum -a 256 2>/dev/null | cut -d' ' -f1 || true
 }
 
+private_socket_dir() {
+    [[ ! -L "$SOCKET_DIR" && -O "$SOCKET_DIR" ]] &&
+        [ -n "$(find "$SOCKET_DIR" -prune -type d -perm 700 2>/dev/null)" ]
+}
+
+detector_curl() {
+    if [ -n "$PORT" ]; then
+        curl -q --noproxy '*' "$@"
+    else
+        private_socket_dir && [[ ! -L "$SOCKET" && -O "$SOCKET" ]] &&
+            [ -n "$(find "$SOCKET" -prune -type s -perm 600 2>/dev/null)" ] || return 7
+        curl -q --noproxy '*' --unix-socket "$SOCKET" "$@"
+    fi
+}
+
 # $1 is how many times a server that runs other code may be replaced.
 pilot_run() {
     local replacements="${1:-1}"
-    local health="http://127.0.0.1:$PORT/health"
+    local health="$ENDPOINT/health"
+    if [ -z "$PORT" ]; then
+        (umask 077; mkdir "$SOCKET_DIR") 2>/dev/null || true
+        if ! private_socket_dir; then
+            echo "  the detector runtime directory is not owner-only: $SOCKET_DIR" >&2
+            return
+        fi
+    fi
     # The lock check.sh takes before it starts a server. A hook that fires during the
     # install then waits for this server instead of starting a second one, and a hook
     # that got there first keeps its own start.
     # A lock older than a minute outlived the start it guarded, as check.sh judges it.
-    local lock="${TMPDIR:-/tmp}/pii-server.${EUID}.${PORT}.starting" owned=0
+    local lock="$SERVER_LOCK" owned=0
     if [ -d "$lock" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
         rmdir "$lock" 2>/dev/null || true
     fi
-    if ! curl -sSf --max-time 1 "$health" >/dev/null 2>&1; then
+    if ! detector_curl -sSf --max-time 1 "$health" >/dev/null 2>&1; then
         if mkdir "$lock" 2>/dev/null; then
             owned=1
             start_pilot_server
         else
             echo "  a hook is already starting the server; waiting for it..."
         fi
-    elif pgrep -f "$SERVER_PATTERN" >/dev/null; then
+    elif [ -n "$(server_pids)" ]; then
         # A hook started it after the old one stopped. The version check below
         # decides whether it runs these files.
         echo "  a hook already started the server; checking it..."
     else
-        echo "  a server the installer cannot find still answers on 127.0.0.1:$PORT;" >&2
+        echo "  a server the installer cannot find still answers on $SERVER_LABEL;" >&2
         echo "  stop it and rerun the installer" >&2
         return
     fi
     for _ in $(seq 1 120); do   # up to ~60s for a cold download
-        curl -sSf --max-time 1 "$health" 2>/dev/null | jq -e --arg mode "$SERVER_MODE" \
+        detector_curl -sSf --max-time 1 "$health" 2>/dev/null | jq -e --arg mode "$SERVER_MODE" \
             '.status == "ok" and .mode == $mode' >/dev/null 2>&1 && break
         sleep 0.5
     done
     [ "$owned" = 0 ] || rmdir "$lock" 2>/dev/null || true
-    if ! curl -sSf --max-time 1 "$health" 2>/dev/null | jq -e --arg mode "$SERVER_MODE" \
+    if ! detector_curl -sSf --max-time 1 "$health" 2>/dev/null | jq -e --arg mode "$SERVER_MODE" \
         '.status == "ok" and .mode == $mode' >/dev/null 2>&1; then
         echo "  server not up after ~60s; model may still be downloading in the" >&2
         echo "  background. It will finish on first agent use. Log: $SERVER_LOG" >&2
@@ -427,7 +464,7 @@ pilot_run() {
     # from the files it read, before this one binds the port.
     # Without shasum there is no version to compare, as in check.sh.
     local running expected
-    running=$(curl -sS --max-time 1 "$health" 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)
+    running=$(detector_curl -sS --max-time 1 "$health" 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)
     expected=$(installed_version)
     if [ -n "$expected" ] && [ "$running" != "$expected" ]; then
         echo "  the server that answered runs other code than these files" >&2
@@ -439,7 +476,7 @@ pilot_run() {
         return
     fi
     local resp spans
-    resp=$(curl -sS --max-time 10 -X POST "http://127.0.0.1:$PORT/" \
+    resp=$(detector_curl -sS --max-time 10 -X POST "$ENDPOINT/" \
         -H 'Content-Type: application/json' \
         -d '{"text":"reach me at pilot@example.com"}' 2>/dev/null) || true
     spans=$(printf '%s' "$resp" | jq -r '.spans // [] | length' 2>/dev/null)
@@ -456,11 +493,20 @@ pilot_run() {
 # started by hand from the hooks directory shows only "pii/server.py", and one from an
 # install before that folder shows "pii-server.py".
 SERVER_PATTERN="pii([-_]|/)server\.py .*--port $PORT( |\$)"
+server_pids() {
+    if [ -n "$PORT" ]; then
+        pgrep -f "$SERVER_PATTERN" || true
+    else
+        ps -axww -o uid=,pid=,command= | awk -v uid="$EUID" -v suffix="--socket $SOCKET" '
+            $1 == uid && $0 ~ /pii([-_]|\/)server[.]py / &&
+                substr($0, length($0) - length(suffix) + 1) == suffix { print $2 }'
+    fi
+}
 # Whether any of these pids still runs the server. pgrep, unlike kill -0, does not
 # count a stopped server whose parent has not collected it yet.
 still_serving() {
     local running pid
-    running=" $(pgrep -f "$SERVER_PATTERN" | tr '\n' ' ' || true) "
+    running=" $(server_pids | tr '\n' ' ') "
     for pid in "$@"; do
         [[ "$running" == *" $pid "* ]] && return 0
     done
@@ -468,9 +514,9 @@ still_serving() {
 }
 stop_running_server() {
     local pids
-    pids=$(pgrep -f "$SERVER_PATTERN" | tr '\n' ' ' || true)
+    pids=$(server_pids | tr '\n' ' ')
     [ -n "$pids" ] || return 0
-    echo "  stopping the running server on 127.0.0.1:$PORT (pid ${pids% })"
+    echo "  stopping the running server on $SERVER_LABEL (pid ${pids% })"
     # shellcheck disable=SC2086 # one pid per word
     kill $pids 2>/dev/null || true
     # Wait for these pids only. A hook may start the new server in the meantime, and

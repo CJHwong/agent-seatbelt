@@ -39,6 +39,7 @@ import tempfile
 import time
 import unittest
 
+from fake_pii_server import stop_socket_fixture
 from hook_harness import free_port
 
 
@@ -93,7 +94,11 @@ CLIENT_FILE = "hook"
 # Stands in for the native hook command. It runs, which is all the installer checks.
 # Hands every call to check.sh in its own folder, as the real build does with a
 # call it cannot settle.
-RUNNABLE_CLIENT = '#!/bin/sh\nexec "$(dirname "$0")/check.sh" "$@"\n'
+RUNNABLE_CLIENT = (
+    "#!/bin/sh\n"
+    'if [ "$1" = --transport-version ]; then echo unix-v1; exit 0; fi\n'
+    'exec "$(dirname "$0")/check.sh" "$@"\n'
+)
 # A release from before the hook folder, with a server up: it answers a call it can
 # settle, and hands any other to pii-check.sh, which an install of these files no
 # longer has.
@@ -480,6 +485,20 @@ class NativeHookCommandTests(InstallerHarness):
         self.assertIn(
             "Could not install the native hook command for linux-x86_64", result.stderr
         )
+        script = self.installed_dir() / "check.sh"
+        self.assertEqual(
+            self.commands(self.settings(), "UserPromptSubmit"),
+            [f"{script} --mode prompt"],
+        )
+
+    def test_a_tcp_only_build_leaves_the_private_socket_script(self) -> None:
+        self.add_agent("claude")
+        self.release_client('#!/bin/sh\nexec "$(dirname "$0")/check.sh" "$@"\n')
+
+        result = self.run_installer("--no-codex", extra_env={"PII_PORT": ""})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.installed_dir() / CLIENT_FILE).exists())
         script = self.installed_dir() / "check.sh"
         self.assertEqual(
             self.commands(self.settings(), "UserPromptSubmit"),
@@ -1208,6 +1227,45 @@ class PilotTests(InstallerHarness):
             check=False,
         )
         return json.loads(probe.stdout)["mode"] if probe.returncode == 0 else ""
+
+    def private_pilot(self, *, public_directory: bool = False):
+        self.add_agent("claude")
+        runtime = tempfile.TemporaryDirectory(prefix="pii-pilot-", dir="/tmp")
+        self.addCleanup(runtime.cleanup)
+        temp = Path(runtime.name).resolve()
+        socket_path = temp / f"agent-seatbelt-{os.geteuid()}" / "pii.sock"
+        if public_directory:
+            socket_path.parent.mkdir()
+            socket_path.parent.chmod(0o755)
+        pid_file = temp / "server.pid"
+        self.addCleanup(stop_socket_fixture, pid_file, socket_path)
+        result = self.run_installer(
+            "--no-codex",
+            pilot=True,
+            source=self.fake_source(),
+            extra_env={
+                "TMPDIR": str(temp),
+                "PII_PORT": "",
+                "PII_SERVER_MODE": "rules",
+                "FAKE_PII_RESPONSE": self.SPAN_RESPONSE,
+                "FAKE_PII_PID_FILE": str(pid_file),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result, socket_path
+
+    def test_pilot_starts_a_private_detector_by_default(self) -> None:
+        result, socket_path = self.private_pilot()
+
+        self.assertIn("rules server warm, smoke test flagged 1 span(s)", result.stdout)
+        self.assertEqual(socket_path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(socket_path.stat().st_mode & 0o777, 0o600)
+
+    def test_pilot_declines_a_shared_runtime_directory(self) -> None:
+        result, socket_path = self.private_pilot(public_directory=True)
+
+        self.assertIn("the detector runtime directory is not owner-only", result.stderr)
+        self.assertFalse(socket_path.exists())
 
     def test_pilot_restarts_a_running_server(self) -> None:
         """A running server keeps the code it started with, so it must stop."""

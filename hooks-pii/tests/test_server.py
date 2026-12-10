@@ -11,6 +11,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -1083,6 +1084,29 @@ class BindTests(TestCase):
 
         self.assertEqual(server.server_name, "127.0.0.1")
         self.assertEqual(server.server_port, server.server_address[1])
+
+    def test_private_socket_serves_health_and_limits_permissions(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            path = Path(directory) / "pii.sock"
+            handler = type(
+                "UnixTestHandler",
+                (PII_SERVER.Handler,),
+                {"mode": "rules", "model": None},
+            )
+            with PII_SERVER.PrivateSocketServer(str(path), handler) as server:
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                worker = threading.Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(2)
+                        client.connect(str(path))
+                        client.sendall(b"GET /health HTTP/1.0\r\n\r\n")
+                        with client.makefile("rb") as response:
+                            self.assertIn(b'"status": "ok"', response.read())
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=2)
 
 
 class MainWiringTests(TestCase):

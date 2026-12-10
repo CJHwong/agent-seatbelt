@@ -98,8 +98,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Write access — deny-default, explicit allowlist only
 ;; ---------------------------------------------------------------------------
-(allow file-write* (subpath (string-append (param "_HOME") "/.claude")))
-(allow file-write* (literal (string-append (param "_HOME") "/.claude.json")))
 ;; uv: Needed for caching packages and metadata
 (allow file-write* (subpath (string-append (param "_HOME") "/.cache/uv")))
 ;; Ollama: Needed to sync aliases, save configurations, and manage models/temporary files
@@ -114,6 +112,18 @@
 ;; ---------------------------------------------------------------------------
 ;; Mandatory write denies — defense-in-depth (HOME)
 ;; ---------------------------------------------------------------------------
+;; A project allow can include these paths if someone runs sb in the config tree.
+;; Claude's runtime needs session state, while future launches read the rest as config.
+(deny file-write* (subpath (string-append (param "_HOME") "/.claude")))
+(deny file-write* (literal (string-append (param "_HOME") "/.claude.json")))
+(allow file-write*
+  (subpath (string-append (param "_HOME") "/.claude/projects"))
+  (subpath (string-append (param "_HOME") "/.claude/sessions"))
+  (subpath (string-append (param "_HOME") "/.claude/session-env"))
+  (subpath (string-append (param "_HOME") "/.claude/shell-snapshots"))
+  (subpath (string-append (param "_HOME") "/.claude/debug"))
+  (literal (string-append (param "_HOME") "/.claude/history.jsonl"))
+  (literal (string-append (param "_HOME") "/.claude/policy-limits.json")))
 (deny file-write* (subpath (string-append (param "_HOME") "/.ssh")))
 (deny file-write* (subpath (string-append (param "_HOME") "/.gnupg")))
 (deny file-write* (literal (string-append (param "_HOME") "/.gitconfig")))

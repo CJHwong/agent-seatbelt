@@ -21,7 +21,7 @@ Codex tool runs ──> PostToolUse ──> check.sh --mode codex-posttool ─�
 
 The server is auto-started on first hook call through `run-server.sh`, the same launcher the installer's pilot run uses, then stays warm. Health check at `http://127.0.0.1:9123/health`.
 
-A warm call is one request. The hook sends the raw hook payload to `POST /hook`, with its settings in `X-Pii-*` headers, and the server extracts the text, runs the detector, and returns the hook's stdout and stderr. bash sends it through its own `/dev/tcp` socket, so a warm call starts no other process. Where the native `hook` is installed, both agents run it in place of the script, which also saves the start of bash. `jq` and `curl` run only when no server answers, to settle locally whether there is anything to scan before the hook starts one.
+A warm call is one request. The hook sends its raw payload to `POST /hook` over an owner-only Unix socket. The server scans the text and returns the hook's output. The native hook connects directly. The shell fallback uses `curl` over the same socket. Explicit `PII_PORT` settings retain the legacy TCP transport for trusted local detectors.
 
 For a hard boundary at the file level, see [`agent-seatbelt`](../../README.md) (the sandbox in the parent dir).
 

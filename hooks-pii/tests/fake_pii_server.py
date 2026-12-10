@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socketserver
 import sys
 import time
@@ -114,9 +115,10 @@ class FakeDetectorHandler(BaseHTTPRequestHandler):
         return
 
 
-def parse_arguments(argv: list[str]) -> tuple[str | None, int]:
+def parse_arguments(argv: list[str]) -> tuple[str | None, int, str | None]:
     server_mode: str | None = None
     port = 0
+    socket_path: str | None = None
     index = 0
     while index < len(argv):
         if argv[index] == "--mode":
@@ -125,13 +127,32 @@ def parse_arguments(argv: list[str]) -> tuple[str | None, int]:
         elif argv[index] == "--port":
             port = int(argv[index + 1])
             index += 2
+        elif argv[index] == "--socket":
+            socket_path = argv[index + 1]
+            index += 2
         else:
             index += 1
-    return server_mode, port
+    return server_mode, port, socket_path
+
+
+def stop_socket_fixture(pid_file: Path, socket_path: Path) -> None:
+    """Stop the detector started by a test in its private runtime directory."""
+    if not pid_file.is_file():
+        return
+    pid = int(pid_file.read_text())
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    for _ in range(100):
+        if not socket_path.exists():
+            return
+        time.sleep(0.02)
+    raise RuntimeError("the socket fixture did not stop")
 
 
 def main() -> int:
-    server_mode, port = parse_arguments(sys.argv[1:])
+    server_mode, port, socket_path = parse_arguments(sys.argv[1:])
     FakeDetectorHandler.health_status = int(
         os.environ.get("FAKE_PII_HEALTH_STATUS", "200")
     )
@@ -155,8 +176,31 @@ def main() -> int:
     if start_delay:
         time.sleep(start_delay)
 
-    server = NoLookupHTTPServer(("127.0.0.1", port), FakeDetectorHandler)
-    server.serve_forever()
+    if socket_path is None:
+        server = NoLookupHTTPServer(("127.0.0.1", port), FakeDetectorHandler)
+        server.serve_forever()
+        return 0
+
+    path = Path(socket_path)
+    path.unlink(missing_ok=True)
+    os.umask(0o177)
+    pid_file = os.environ.get("FAKE_PII_PID_FILE")
+    if pid_file:
+        Path(pid_file).write_text(str(os.getpid()))
+    with socketserver.ThreadingUnixStreamServer(
+        socket_path, FakeDetectorHandler
+    ) as server:
+
+        def terminate(*_: object) -> None:
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, terminate)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            path.unlink(missing_ok=True)
     return 0
 
 

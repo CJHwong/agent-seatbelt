@@ -24,6 +24,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from fake_pii_server import stop_socket_fixture
 from hook_harness import (
     COV_ENV_PATH,
     FAKE_SERVER_PATH,
@@ -1045,6 +1046,76 @@ class ColdStartChecksTests(AutostartHarness):
         self.assertIn(
             "server mode is redact, requested rules", hook_output["systemMessage"]
         )
+
+
+class UnixSocketTests(HookRunner):
+    server_mode = "rules"
+
+    def setUp(self) -> None:
+        if not tools_available():
+            self.skipTest("the shell hook requires curl and jq")
+        runtime = tempfile.TemporaryDirectory(prefix="pii-hook-", dir="/tmp")
+        self.addCleanup(runtime.cleanup)
+        temp = Path(runtime.name).resolve()
+        self.socket = temp / f"agent-seatbelt-{os.geteuid()}" / "pii.sock"
+        pid_file = temp / "server.pid"
+        self.addCleanup(stop_socket_fixture, pid_file, self.socket)
+        self.environment = {
+            "TMPDIR": str(temp),
+            "PII_PORT": "",
+            "PII_SERVER_SCRIPT": str(FAKE_SERVER_PATH),
+            "FAKE_PII_RESPONSE": FAKE_SERVER_SPANS,
+            "FAKE_PII_PID_FILE": str(pid_file),
+        }
+
+    def prompt(self) -> dict[str, Any]:
+        result = self.run_hook_raw(
+            "prompt",
+            {"prompt": "send this secret"},
+            action_mode="block",
+            extra_env=self.environment,
+            hook_path=HOOK_PATH,
+        )
+        self.assertTrue(result.stdout, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_cold_hook_starts_a_private_detector(self) -> None:
+        self.assertEqual(self.prompt()["decision"], "block")
+        self.assertEqual(self.socket.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.socket.stat().st_mode & 0o777, 0o600)
+
+    def test_restarts_the_previous_detector_on_the_same_socket(self) -> None:
+        self.socket.parent.mkdir(mode=0o700)
+        environment = {
+            **os.environ,
+            **self.environment,
+            "FAKE_PII_HEALTH_VERSION": "old",
+            "FAKE_PII_RESPONSE_STATUS": "400",
+        }
+        with subprocess.Popen(
+            [
+                sys.executable,
+                str(FAKE_SERVER_PATH),
+                "--mode",
+                "rules",
+                "--socket",
+                str(self.socket),
+            ],
+            env=environment,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as stale:
+            try:
+                for _ in range(100):
+                    if self.socket.is_socket():
+                        break
+                    time.sleep(0.02)
+                self.assertTrue(self.socket.is_socket())
+                self.assertEqual(self.prompt()["decision"], "block")
+                self.assertEqual(stale.wait(timeout=5), 0)
+            finally:
+                if stale.poll() is None:
+                    stale.terminate()
 
 
 class StaleServerTests(AutostartHarness):

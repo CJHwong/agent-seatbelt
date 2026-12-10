@@ -14,7 +14,9 @@ import argparse
 import json
 import os
 import signal
+import socket
 import socketserver
+import stat
 import sys
 import threading
 import time
@@ -150,7 +152,45 @@ class NoLookupHTTPServer(ThreadingHTTPServer):
         self.server_port = int(port)
 
 
-def request_shutdown(server: ThreadingHTTPServer) -> None:
+class PrivateSocketServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        address = self.server_address
+        if not isinstance(address, str):
+            raise TypeError("PII socket path must be text")
+        path = Path(address)
+        parent = path.parent.lstat()
+        if (
+            not stat.S_ISDIR(parent.st_mode)
+            or parent.st_uid != os.geteuid()
+            or stat.S_IMODE(parent.st_mode) != 0o700
+        ):
+            raise PermissionError("PII socket needs an owner-only runtime directory")
+        try:
+            previous = path.lstat()
+        except FileNotFoundError:
+            previous = None
+        if previous is not None:
+            if not stat.S_ISSOCK(previous.st_mode) or previous.st_uid != os.geteuid():
+                raise PermissionError("PII socket path is occupied by another file")
+            with socket.socket(socket.AF_UNIX) as probe:
+                try:
+                    probe.connect(str(path))
+                except ConnectionRefusedError:
+                    path.unlink()
+                else:
+                    raise OSError("PII server is already listening")
+        mask = os.umask(0o177)
+        try:
+            super().server_bind()
+        finally:
+            os.umask(mask)
+        self.server_name = "localhost"
+        self.server_port = 0
+
+
+def request_shutdown(server: socketserver.BaseServer) -> None:
     """Stop serve_forever() from a thread that the serving loop does not own.
 
     shutdown() blocks until serve_forever() returns. A signal handler runs on
@@ -220,6 +260,11 @@ class Handler(BaseHTTPRequestHandler):
     version = ""
     scans = ScanQueue(depth=SCAN_QUEUE_DEPTH)
     timeout = HANDLER_TIMEOUT_SECONDS
+
+    def address_string(self) -> str:
+        if isinstance(self.client_address, str):
+            return "unix"
+        return super().address_string()
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write(f"[{self.mode}] {self.address_string()} {format % args}\n")
@@ -374,6 +419,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=9123)
+    parser.add_argument("--socket", type=Path)
     parser.add_argument("--mode", choices=SUPPORTED_MODES)
     args = parser.parse_args()
 
@@ -391,13 +437,13 @@ def main() -> None:
         print(
             f"[{mode}] rules engine: {engine.RULES_ENGINE}", file=sys.stderr, flush=True
         )
-    print(
-        f"[{mode}] ready on http://{args.host}:{args.port}",
-        file=sys.stderr,
-        flush=True,
-    )
-
-    server = NoLookupHTTPServer((args.host, args.port), Handler)
+    if args.socket is None:
+        server = NoLookupHTTPServer((args.host, args.port), Handler)
+        endpoint = f"http://{args.host}:{args.port}"
+    else:
+        server = PrivateSocketServer(str(args.socket), Handler)
+        endpoint = str(args.socket)
+    print(f"[{mode}] ready on {endpoint}", file=sys.stderr, flush=True)
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: request_shutdown(server))
     try:

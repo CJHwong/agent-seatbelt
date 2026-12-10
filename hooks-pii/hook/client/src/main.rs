@@ -11,6 +11,8 @@
 use std::env;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{self, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -21,11 +23,22 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const SEPARATOR: u8 = 0x1e;
 const SERVER_MODES: [&str; 5] = ["redact", "redact-torch", "openai", "rules", "tagger"];
 
+unsafe extern "C" {
+    fn geteuid() -> u32;
+}
+
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
+    if arguments == ["--transport-version"] {
+        println!("unix-v1");
+        return;
+    }
     let mut payload = Vec::new();
     if let Err(error) = io::stdin().read_to_end(&mut payload) {
-        fail(&arguments, &format!("could not read the hook payload: {error}"));
+        fail(
+            &arguments,
+            &format!("could not read the hook payload: {error}"),
+        );
     }
     let Some(request) = request(&arguments, &payload) else {
         hand_off(&arguments, &payload);
@@ -101,15 +114,46 @@ fn answer(request: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 
 /// The raw response, or None when no whole response arrived within the budget.
 fn exchange(request: &[u8]) -> Option<Vec<u8>> {
+    let port = setting("PII_PORT", "");
+    if !port.is_empty() {
+        let port: u16 = port.parse().ok()?;
+        let stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+        stream.set_write_timeout(Some(REQUEST_TIMEOUT)).ok()?;
+        return exchange_stream(stream, request, TcpStream::set_read_timeout);
+    }
+
+    // This process's effective user owns both filesystem entries.
+    let uid = unsafe { geteuid() };
+    let directory = Path::new(&setting("TMPDIR", "/tmp")).join(format!("agent-seatbelt-{uid}"));
+    let socket = directory.join("pii.sock");
+    let parent = directory.symlink_metadata().ok()?;
+    let entry = socket.symlink_metadata().ok()?;
+    if !parent.is_dir()
+        || parent.uid() != uid
+        || parent.mode() & 0o777 != 0o700
+        || !entry.file_type().is_socket()
+        || entry.uid() != uid
+        || entry.mode() & 0o777 != 0o600
+    {
+        return None;
+    }
+    let stream = UnixStream::connect(socket).ok()?;
+    stream.set_write_timeout(Some(REQUEST_TIMEOUT)).ok()?;
+    exchange_stream(stream, request, UnixStream::set_read_timeout)
+}
+
+fn exchange_stream<S: Read + Write>(
+    mut stream: S,
+    request: &[u8],
+    set_read_timeout: impl Fn(&S, Option<Duration>) -> io::Result<()>,
+) -> Option<Vec<u8>> {
     let deadline = Instant::now() + REQUEST_TIMEOUT;
-    let port: u16 = setting("PII_PORT", "9123").parse().ok()?;
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.write_all(request).ok()?;
     let mut response = Vec::new();
     let mut chunk = [0u8; 16384];
     loop {
         let remaining = deadline.checked_duration_since(Instant::now())?;
-        stream.set_read_timeout(Some(remaining)).ok()?;
+        set_read_timeout(&stream, Some(remaining)).ok()?;
         match stream.read(&mut chunk).ok()? {
             0 => return Some(response),
             read => response.extend_from_slice(&chunk[..read]),
@@ -129,7 +173,10 @@ fn hand_off(arguments: &[String], payload: &[u8]) -> ! {
         .spawn()
     {
         Ok(child) => child,
-        Err(error) => fail(arguments, &format!("could not run {}: {error}", display(&script))),
+        Err(error) => fail(
+            arguments,
+            &format!("could not run {}: {error}", display(&script)),
+        ),
     };
     if let Some(mut stdin) = child.stdin.take() {
         // The script may exit before it reads everything, as it does for PII_LEVEL=off
@@ -138,7 +185,10 @@ fn hand_off(arguments: &[String], payload: &[u8]) -> ! {
     }
     match child.wait() {
         Ok(status) => process::exit(status.code().unwrap_or(1)),
-        Err(error) => fail(arguments, &format!("could not wait for {}: {error}", display(&script))),
+        Err(error) => fail(
+            arguments,
+            &format!("could not wait for {}: {error}", display(&script)),
+        ),
     }
 }
 

@@ -10,7 +10,7 @@
 #   sb --clean-env bash     # sandbox with sanitized env
 #
 # Policy (defined in my.sb):
-#   - Writes blocked outside: project dir, ~/.claude/, tmpdir, /dev/
+#   - Writes blocked outside: project dir, Claude session state, tmpdir, /dev/
 #   - Reads blocked on: private keys, auth tokens, etc.
 #   - Network, exec, IPC: all allowed
 #
