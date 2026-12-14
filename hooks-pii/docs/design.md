@@ -19,7 +19,7 @@ Codex tool runs ──> PostToolUse ──> check.sh --mode codex-posttool ─�
                                         └── blocks or warns based on PII_ACTION_MODE
 ```
 
-The server is auto-started on first hook call through `run-server.sh`, the same launcher the installer's pilot run uses, then stays warm. Health check at `http://127.0.0.1:9123/health`.
+The server is auto-started on first hook call through `run-server.sh`, the same launcher the installer's pilot run uses, which runs each mode from a persistent venv under `~/.local/share/pii`, then stays warm. The venv is outside the uv cache, so a warm server holds no uv cache lock. Health check at `http://127.0.0.1:9123/health`.
 
 A warm call is one request. The hook sends its raw payload to `POST /hook` over an owner-only Unix socket. The server scans the text and returns the hook's output. The native hook connects directly. The shell fallback uses `curl` over the same socket. Explicit `PII_PORT` settings retain the legacy TCP transport for trusted local detectors.
 
