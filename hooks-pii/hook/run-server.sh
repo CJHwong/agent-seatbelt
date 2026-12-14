@@ -41,7 +41,7 @@ case "$MODE" in
         # file changes.
         VENV="${PII_VENV_DIR:-$HOME/.local/share/pii}/venv-$MODE"
         STAMP="$VENV/.requirements.sha256"
-        mkdir -p "$(dirname "$VENV")"
+        mkdir -p "$(dirname "$VENV")" "$VENV"
         if command -v shasum >/dev/null 2>&1; then
             WANT="$(shasum -a 256 "$REQUIREMENTS" | awk '{print $1}')"
         else
