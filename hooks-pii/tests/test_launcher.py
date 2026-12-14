@@ -10,6 +10,7 @@ command line, so the tests need neither a model nor the network.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -182,6 +183,35 @@ exit 0
             self.recorded(),
             [f"python {self.server} --mode tagger --port 9123"],
         )
+
+    def test_a_host_without_shasum_uses_sha256sum(self) -> None:
+        """The fallback keeps the stamp working on a host without shasum."""
+        self.fake_uv()
+        restricted = self.root / "restricted"
+        restricted.mkdir()
+        for name in ("bash", "dirname", "mkdir", "cat", "chmod", "awk"):
+            target = shutil.which(name)
+            self.assertIsNotNone(target, name)
+            (restricted / name).symlink_to(target)
+        fallback = restricted / "sha256sum"
+        fallback.write_text("#!/bin/sh\necho test-hash\n", encoding="utf-8")
+        fallback.chmod(0o755)
+
+        result = self.run_launcher(
+            "tagger",
+            str(self.server),
+            "--port",
+            "9123",
+            PATH=f"{restricted}{os.pathsep}{self.bin}",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.recorded()[-1],
+            f"python {self.server} --mode tagger --port 9123",
+        )
+        stamp = self.venvs / "venv-tagger" / ".requirements.sha256"
+        self.assertEqual(stamp.read_text(encoding="utf-8").strip(), "test-hash")
 
     def test_a_missing_requirements_file_is_an_error(self) -> None:
         self.fake_uv()
