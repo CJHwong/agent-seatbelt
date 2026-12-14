@@ -35,12 +35,26 @@ case "$MODE" in
             echo "run-server.sh: requirements file not found: $REQUIREMENTS" >&2
             exit 1
         fi
-        # Core ML bindings ship for Python 3.13 at most; on 3.14 tagger mode loses
-        # the Neural Engine. --no-project keeps uv from reading a pyproject outside
-        # the install, and the mode's own requirements keep torch out of tagger.
-        exec uv run --no-project --python '>=3.11,<3.14' \
-            --with-requirements "$REQUIREMENTS" \
-            "$SERVER_SCRIPT" --mode "$MODE" "$@"
+        # A long-lived server must not hold uv's cache lock, or `uv cache prune` waits
+        # forever. Keep one venv per mode outside the cache and reuse it. Core ML
+        # bindings ship for Python 3.13 at most; resync only when the requirements
+        # file changes.
+        VENV="${PII_VENV_DIR:-$HOME/.local/share/pii}/venv-$MODE"
+        STAMP="$VENV/.requirements.sha256"
+        mkdir -p "$(dirname "$VENV")" "$VENV"
+        if command -v shasum >/dev/null 2>&1; then
+            WANT="$(shasum -a 256 "$REQUIREMENTS" | awk '{print $1}')"
+        else
+            WANT="$(sha256sum "$REQUIREMENTS" | awk '{print $1}')"
+        fi
+        if [ ! -x "$VENV/bin/python" ]; then
+            uv venv --python '>=3.11,<3.14' "$VENV" >&2
+        fi
+        if [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" ]; then
+            uv pip install --python "$VENV/bin/python" -r "$REQUIREMENTS" >&2
+            printf '%s\n' "$WANT" > "$STAMP"
+        fi
+        exec "$VENV/bin/python" "$SERVER_SCRIPT" --mode "$MODE" "$@"
         ;;
     *)
         echo "run-server.sh: unknown mode '$MODE'" >&2
