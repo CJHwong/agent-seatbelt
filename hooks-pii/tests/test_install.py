@@ -279,22 +279,36 @@ class InstallerHarness(unittest.TestCase):
                     os.kill(int(pid), 15)
 
     def write_fake_uv(self, record: Path) -> None:
-        """A uv that records its command line, then runs the server it was given.
+        """A uv that records each call, and builds the venv the launcher execs.
 
-        The pilot test must not resolve a model's real dependencies, and it must
-        still prove the installer starts the server through the launcher's uv
-        command. `--with-requirements <file> <script> [args...]` is that command.
+        The launcher creates a per-mode venv and installs that mode's
+        requirements before it starts the server. The record keeps each call so
+        the pilot test can assert both, and the venv python runs the server the
+        installer staged.
         """
         uv = self.fake_bin / "uv"
         uv.write_text(
             f"""#!{sys.executable}
 import json, os, sys
 args = sys.argv[1:]
-with open(os.environ["FAKE_UV_RECORD"], "w") as record:
-    json.dump(args, record)
-at = args.index("--with-requirements")
-script = args[at + 2]
-os.execv(sys.executable, [sys.executable, script, *args[at + 3:]])
+path = os.environ["FAKE_UV_RECORD"]
+try:
+    with open(path) as handle:
+        calls = json.load(handle)
+except (OSError, ValueError):
+    calls = []
+calls.append(args)
+with open(path, "w") as handle:
+    json.dump(calls, handle)
+if args[:1] == ["venv"]:
+    venv = args[-1]
+    os.makedirs(os.path.join(venv, "bin"), exist_ok=True)
+    python = os.path.join(venv, "bin", "python")
+    with open(python, "w") as handle:
+        handle.write("#!" + "/bin/sh" + chr(10))
+        handle.write("exec " + sys.executable + ' "$@"' + chr(10))
+    os.chmod(python, 0o755)
+sys.exit(0)
 """
         )
         uv.chmod(0o755)
@@ -1671,13 +1685,17 @@ sys.exit(fake.main())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("resolving deps + loading the redact model", result.stdout)
         self.assertIn("server warm, smoke test flagged 1 span(s)", result.stdout)
-        args = json.loads(record.read_text())
-        self.assertEqual(args[:4], ["run", "--no-project", "--python", ">=3.11,<3.14"])
-        self.assertEqual(args[4], "--with-requirements")
-        self.assertEqual(Path(args[5]).name, "requirements-redact.txt")
-        self.assertEqual(Path(args[6]).name, "server.py")
-        self.assertEqual(args.index("--mode"), 7)
-        self.assertEqual(args[8], "redact")
+        calls = json.loads(record.read_text())
+        self.assertEqual(len(calls), 2, calls)
+        venv = calls[0]
+        self.assertEqual(venv[:3], ["venv", "--python", ">=3.11,<3.14"])
+        install = calls[1]
+        self.assertEqual(install[:2], ["pip", "install"])
+        python = install[install.index("--python") + 1]
+        self.assertEqual(python, str(Path(venv[-1]) / "bin" / "python"))
+        self.assertEqual(
+            Path(install[install.index("-r") + 1]).name, "requirements-redact.txt"
+        )
 
     def test_pilot_reports_a_server_that_flagged_nothing(self) -> None:
         """A server that answers but finds nothing is a misconfiguration, not a pass."""
