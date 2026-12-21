@@ -1261,3 +1261,23 @@ class ScriptEntryPointTests(TestCase):
                 request_json(port, "GET", "/health")
         finally:
             self.stop_server(process)
+
+
+class ListenBacklogTests(TestCase):
+    """A burst of hook calls must wait in the listen queue, not get a reset.
+
+    socketserver's default backlog is 5. A reset fails the hook's write, and the
+    call then goes unscanned.
+    """
+
+    def test_a_burst_connects_before_the_server_accepts(self) -> None:
+        listener = PII_SERVER.NoLookupHTTPServer(("127.0.0.1", 0), PII_SERVER.Handler)
+        self.addCleanup(listener.server_close)
+        connections = []
+        self.addCleanup(lambda: [c.close() for c in connections])
+        # Nothing accepts, so each connection has to fit in the listen queue.
+        for _ in range(40):
+            connections.append(
+                socket.create_connection(listener.server_address, timeout=2)
+            )
+        self.assertEqual(len(connections), 40)

@@ -137,6 +137,11 @@ def health_payload(
     return payload
 
 
+# The listen queue. socketserver's default is 5, and a burst of hook calls past it gets
+# a reset. A reset fails the hook's write, so the call goes unscanned.
+LISTEN_BACKLOG = 128
+
+
 class NoLookupHTTPServer(ThreadingHTTPServer):
     """ThreadingHTTPServer without the reverse lookup of its own address.
 
@@ -144,6 +149,8 @@ class NoLookupHTTPServer(ThreadingHTTPServer):
     took 35 s on a macos-15 runner, and the hook waits about 10 s for a cold start.
     Nothing reads server_name, so the host serves as the name.
     """
+
+    request_queue_size = LISTEN_BACKLOG
 
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
@@ -154,6 +161,7 @@ class NoLookupHTTPServer(ThreadingHTTPServer):
 
 class PrivateSocketServer(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
+    request_queue_size = LISTEN_BACKLOG
 
     def server_bind(self) -> None:
         address = self.server_address
