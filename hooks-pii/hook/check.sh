@@ -522,9 +522,13 @@ post_hook_tcp() {
     # The server answers 413 before it reads a body far above its cap, and closes.
     # The rest of the write then raises SIGPIPE, which would end the hook with no
     # output, so it is ignored for the write and the failure comes back as a status.
+    # The write runs in a subshell. When a write fails, bash 3.2 keeps the rest in its
+    # buffer, and the next printf sends it to that command's target, such as the skip
+    # log. The subshell flushes what is left when it exits, so its own stdout is
+    # /dev/null.
     trap '' PIPE
-    printf 'POST /hook HTTP/1.0\r\nContent-Type: application/json\r\nX-Pii-Mode: %s\r\nX-Pii-Level: %s\r\nX-Pii-Allow-Labels: %s\r\nX-Pii-Action-Mode: %s\r\nX-Pii-Allow-Bypass: %s\r\nX-Pii-Server-Mode: %s\r\nContent-Length: %d\r\n\r\n%s' \
-        "$MODE" "$LEVEL" "$ALLOW_LABELS" "$ACTION_MODE" "$ALLOW_BYPASS" "$SERVER_MODE" "${#payload}" "$payload" >&3 || written=$?
+    ( printf 'POST /hook HTTP/1.0\r\nContent-Type: application/json\r\nX-Pii-Mode: %s\r\nX-Pii-Level: %s\r\nX-Pii-Allow-Labels: %s\r\nX-Pii-Action-Mode: %s\r\nX-Pii-Allow-Bypass: %s\r\nX-Pii-Server-Mode: %s\r\nContent-Length: %d\r\n\r\n%s' \
+        "$MODE" "$LEVEL" "$ALLOW_LABELS" "$ACTION_MODE" "$ALLOW_BYPASS" "$SERVER_MODE" "${#payload}" "$payload" >&3 ) >/dev/null || written=$?
     trap - PIPE
     if [ "$written" -ne 0 ]; then
         exec 3<&-
