@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1311,6 +1312,51 @@ class ClosedConnectionTests(AutostartHarness):
         )
 
         self.assertIn("failed with HTTP status '000'", hook_output["systemMessage"])
+
+    def test_a_reset_during_the_write_keeps_the_payload_out_of_every_output(self) -> None:
+        """A failed socket write must not reach the skip log, stdout or stderr.
+
+        bash 3.2 keeps the unwritten part of a printf in its buffer. The next builtin
+        write then flushes it to its own target, which was the skip log.
+        """
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        self.addCleanup(listener.close)
+        self.detector_port = listener.getsockname()[1]
+
+        def reset_each_connection() -> None:
+            with contextlib.suppress(OSError):
+                while True:
+                    connection, _ = listener.accept()
+                    connection.setsockopt(
+                        socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+                    )
+                    connection.close()
+
+        threading.Thread(target=reset_each_connection, daemon=True).start()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            skip_log = Path(temporary_directory) / "pii-skips.log"
+            completed = self.run_hook_raw(
+                "prompt",
+                {"prompt": "CANARY " * 150_000},
+                action_mode="warn",
+                extra_env={
+                    "PII_SKIP_EVENT_PATH": str(skip_log),
+                    # macOS /bin/bash is 3.2, the shell with the defect. A newer
+                    # bash on PATH would hide it.
+                    "PATH": "/bin" + os.pathsep + os.environ["PATH"],
+                },
+            )
+            recorded = skip_log.read_text(errors="replace")
+
+        for name, text in (
+            ("skip log", recorded),
+            ("stdout", completed.stdout),
+            ("stderr", completed.stderr),
+        ):
+            # A count, so a failure never prints the payload itself.
+            self.assertEqual(text.count("CANARY"), 0, f"payload reached the {name}")
 
 
 class PreToolUseTests(HookHarness):
