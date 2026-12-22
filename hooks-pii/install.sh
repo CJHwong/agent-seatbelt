@@ -40,7 +40,7 @@ SERVER_FILES=(
     server.py answer.py
     detectors/__init__.py detectors/redact.py detectors/redact_torch.py
     detectors/privacy_filter.py detectors/tagger.py detectors/secret_judge.py
-    rules/__init__.py rules/engine.py rules/tagger_rules.py rules/secrets.py
+    rules/__init__.py rules/engine.py rules/harmless.py rules/tagger_rules.py rules/secrets.py
     rules/cl100k_base.tokens.gz
     requirements-tagger.txt requirements-openai.txt
     requirements-redact.txt requirements-redact-torch.txt

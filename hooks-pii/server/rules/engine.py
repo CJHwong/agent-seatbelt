@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Protocol, cast
 
+from rules.harmless import is_aws_account, is_harmless, is_no_card
 from rules.secrets import PORTED_RULES, SHARED_ALLOWLIST, TOKEN_RATIO_CEILINGS
 
 
@@ -654,6 +655,9 @@ SECRET_RULES: tuple[tuple[re.Pattern[str], str | None], ...] = (
 SECRET_ALLOWLISTS = {
     GENERIC_SECRET_CONTEXT_PATTERN: (
         re.compile(r"\A[a-z]+(?:[-_][a-z]+)*\Z"),
+        # A constant's name, a header's name or a type: PASSPORT_TOKEN, SessionToken.
+        re.compile(r"\A[A-Z]+(?:[-_][A-Z]+)+\Z"),
+        re.compile(r"\A(?:[A-Z][a-z]{2,}){2,}\Z"),
         re.compile(r"\A\d+\.\d+\}*\Z"),
     ),
     # The keyword needs no "=" or ":" here, so prose matches it: "non-secret
@@ -702,7 +706,7 @@ def _scan_spans(text: str) -> list[dict[str, object]]:
     _append_matches(text, found, EMAIL_PATTERN, "private_email", spans)
     _append_matches(text, found, URL_PATTERN, "private_url", spans, trim_url=True)
     _append_phone_matches(found, spans)
-    _append_card_matches(found, spans)
+    _append_card_matches(text, found, spans)
     _append_matches(
         text, found, BANK_ACCOUNT_PATTERN, "account_number", spans, group_name="value"
     )
@@ -816,6 +820,8 @@ def _append_matches(
             # an empty span would be dropped by merge_spans, which normalizes
             # start >= end away.
             end = _trim_url_end(text, start, end)
+        if pattern is BANK_ACCOUNT_PATTERN and is_aws_account(text, start):
+            continue
         spans.append({"start": start, "end": end, "label": label})
 
 
@@ -842,6 +848,8 @@ def _append_secret_matches(
         if any(allowed.search(secret) for allowed in allowlist):
             continue
         if _is_method_call(text, start) or _is_code_reference(text, start):
+            continue
+        if is_harmless(text, start):
             continue
         end = _trim_secret_end(text, start, end)
         if start >= end:
@@ -1094,7 +1102,9 @@ def _is_secret_column(header_value: str) -> bool:
 CARD_FIRST_DIGITS = "234568"
 
 
-def _append_card_matches(found: Matches, spans: list[dict[str, object]]) -> None:
+def _append_card_matches(
+    text: str, found: Matches, spans: list[dict[str, object]]
+) -> None:
     for match in found.get(CARD_PATTERN, ()):
         digits = re.sub(r"[ -]", "", match.group())
         if (
@@ -1102,6 +1112,7 @@ def _append_card_matches(found: Matches, spans: list[dict[str, object]]) -> None
             and digits[0] in CARD_FIRST_DIGITS
             and card_layout(match.group())
             and luhn_valid(digits)
+            and not is_no_card(text, match.start(), match.end())
         ):
             spans.append(
                 {"start": match.start(), "end": match.end(), "label": "account_number"}
