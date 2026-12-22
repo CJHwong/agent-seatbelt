@@ -215,7 +215,8 @@ All env vars override defaults; set them in your shell or the hook's env:
 | `PII_ALLOW_BYPASS` | `1` | `1` enables the `pii:off` prompt prefix; `0` disables it, for deployments where more than one person can reach the agent |
 | `PII_ACTION_MODE` | `warn` | `warn` to allow input with agent context or `block` to reject input |
 | `PII_SERVER_MODE` | `tagger` | `tagger`, `redact` (LiteRT graph), `redact-torch` (checkpoint), `openai`, or `rules` |
-| `PII_PORT` | unset | opt in to the legacy TCP detector at this loopback port. Set it only for a trusted local detector. The default uses an owner-only Unix socket under `TMPDIR` |
+| `PII_PORT` | unset | opt in to the legacy TCP detector at this loopback port. Set it only for a trusted local detector. The default uses an owner-only Unix socket |
+| `PII_SOCKET` | `/tmp/agent-seatbelt-<uid>/pii.sock` | where the detector listens. Its folder must be mode 700. Every session of one user shares this path, whatever its `TMPDIR` |
 | `PII_SERVER_SCRIPT` | `~/.claude/hooks/pii/server.py` | server script path |
 | `PII_SERVER_LAUNCHER` | `run-server.sh` beside `check.sh` | the one launcher both startup paths call; rules mode uses `python3`, every model mode resolves only its own requirements file through `uv` |
 | `PII_SERVER_LOG` | `~/.cache/pii/server.log` | server log path |

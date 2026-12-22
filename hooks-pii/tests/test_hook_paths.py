@@ -1064,6 +1064,7 @@ class UnixSocketTests(HookRunner):
         self.environment = {
             "TMPDIR": str(temp),
             "PII_PORT": "",
+            "PII_SOCKET": str(self.socket),
             "PII_SERVER_SCRIPT": str(FAKE_SERVER_PATH),
             "FAKE_PII_RESPONSE": FAKE_SERVER_SPANS,
             "FAKE_PII_PID_FILE": str(pid_file),
@@ -1084,6 +1085,58 @@ class UnixSocketTests(HookRunner):
         self.assertEqual(self.prompt()["decision"], "block")
         self.assertEqual(self.socket.parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.socket.stat().st_mode & 0o777, 0o600)
+
+    def test_sessions_with_their_own_temp_folder_share_one_detector(self) -> None:
+        self.prompt()
+        pid_file = Path(self.environment["FAKE_PII_PID_FILE"])
+        first = pid_file.read_text()
+        other = self.socket.parent.parent / "other-session"
+        other.mkdir()
+        self.environment["TMPDIR"] = str(other)
+
+        self.assertEqual(self.prompt()["decision"], "block")
+        self.assertEqual(pid_file.read_text(), first)
+        self.assertEqual(list(other.iterdir()), [])
+
+    @unittest.skipUnless(HOOK_CLIENT, "needs the built client in PII_TEST_HOOK_CLIENT")
+    def test_the_client_reaches_the_detector_without_the_script(self) -> None:
+        """A client that looks elsewhere hands off to check.sh, which hides the fault.
+        With no check.sh beside it, only the client itself can get the answer."""
+        self.prompt()
+        client = self.socket.parent.parent / "alone" / "hook"
+        client.parent.mkdir()
+        client.write_bytes(Path(HOOK_CLIENT).read_bytes())
+        client.chmod(0o755)
+
+        result = subprocess.run(
+            [str(client), "--mode", "prompt"],
+            input=json.dumps({"prompt": "send this secret"}),
+            env={
+                **os.environ,
+                **self.environment,
+                "TMPDIR": "/nonexistent",
+                "PII_SERVER_MODE": self.server_mode,
+                "PII_ACTION_MODE": "block",
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+        self.assertEqual(json.loads(result.stdout).get("decision"), "block")
+
+    def test_every_part_names_the_same_default_socket(self) -> None:
+        """The path must not follow TMPDIR: a session with its own would start its own
+        server. A test cannot use the real path, because the user's server is there."""
+        root = HOOK_PATH.parent.parent
+        for part, spelling in (
+            ("hook/check.sh", "/tmp/agent-seatbelt-${EUID}/pii.sock"),
+            ("install.sh", "/tmp/agent-seatbelt-${EUID}/pii.sock"),
+            ("hook/client/src/main.rs", "/tmp/agent-seatbelt-{uid}/pii.sock"),
+            ("../my.jail.sb", "/tmp/agent-seatbelt-[0-9]+/pii[.]sock"),
+        ):
+            self.assertIn(spelling, (root / part).read_text(), part)
 
     def test_restarts_the_previous_detector_on_the_same_socket(self) -> None:
         self.socket.parent.mkdir(mode=0o700)
@@ -1313,7 +1366,9 @@ class ClosedConnectionTests(AutostartHarness):
 
         self.assertIn("failed with HTTP status '000'", hook_output["systemMessage"])
 
-    def test_a_reset_during_the_write_keeps_the_payload_out_of_every_output(self) -> None:
+    def test_a_reset_during_the_write_keeps_the_payload_out_of_every_output(
+        self,
+    ) -> None:
         """A failed socket write must not reach the skip log, stdout or stderr.
 
         bash 3.2 keeps the unwritten part of a printf in its buffer. The next builtin

@@ -63,7 +63,9 @@ if [ -n "$PORT" ]; then
     LOCK="${TMPDIR:-/tmp}/pii-server.${EUID}.${PORT}.starting"
 else
     ENDPOINT="http://localhost"
-    SOCKET="${TMPDIR:-/tmp}/agent-seatbelt-${EUID}/pii.sock"
+    # Not under TMPDIR: a session with a temp folder of its own would start a server of
+    # its own. The sandbox profiles allow writes to /tmp.
+    SOCKET="${PII_SOCKET:-/tmp/agent-seatbelt-${EUID}/pii.sock}"
     SOCKET_DIR="${SOCKET%/*}"
     SERVER_ARGS=(--socket "$SOCKET")
     LOCK="$SOCKET_DIR/starting"
