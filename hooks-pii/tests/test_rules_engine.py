@@ -1013,12 +1013,44 @@ class RuleFalsePositiveTests(unittest.TestCase):
         )
 
 
+class CjkNumberTests(unittest.TestCase):
+    def values(self, text: str) -> list[str]:
+        spans = engine.deterministic_spans(text)
+        return [str(s["text"]) for s in spans if s["label"] == "account_number"]
+
+    def test_an_account_number_after_its_word_is_found(self) -> None:
+        for text, value in (
+            ("匯款帳號:007-123-456789", "007-123-456789"),
+            ("口座番号: 1234567890", "1234567890"),
+            ("계좌번호: 1234567890", "1234567890"),
+            ("银行账户是 6222020200112", "6222020200112"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.values(text), [value])
+
+    def test_a_taiwanese_identity_number_is_found(self) -> None:
+        for text in ("身分證借我核對一下 B134567892謝啦", "身份證字號：B134567892"):
+            with self.subTest(text=text):
+                self.assertEqual(self.values(text), ["B134567892"])
+
+    def test_a_date_a_name_or_an_unmarked_id_is_not(self) -> None:
+        for text in (
+            "帳號: 2026-12-22 建立",
+            "帳號: hoss1234",
+            "訂單 B134567892 已出貨",
+            "身分證\nB134567892",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.values(text), [])
+
+
 class HarmlessValueTests(unittest.TestCase):
     """A name, code or prose where a value would be, beside the real value it must not hide."""
 
     def labels(self, text: str) -> list[str]:
         spans = engine.deterministic_spans(text)
-        return [s["label"] for s in spans if s["label"] in ("secret", "account_number")]
+        labels = [str(span["label"]) for span in spans]
+        return [label for label in labels if label in ("secret", "account_number")]
 
     def test_a_name_code_or_prose_is_no_secret(self) -> None:
         for text in (
