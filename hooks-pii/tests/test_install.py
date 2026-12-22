@@ -96,7 +96,7 @@ CLIENT_FILE = "hook"
 # call it cannot settle.
 RUNNABLE_CLIENT = (
     "#!/bin/sh\n"
-    'if [ "$1" = --transport-version ]; then echo unix-v1; exit 0; fi\n'
+    'if [ "$1" = --transport-version ]; then echo unix-v2; exit 0; fi\n'
     'exec "$(dirname "$0")/check.sh" "$@"\n'
 )
 # A release from before the hook folder, with a server up: it answers a call it can
@@ -223,6 +223,8 @@ class InstallerHarness(unittest.TestCase):
                 "FAKE_UNAME_M": platform[1],
                 "PATH": f"{self.fake_bin}{os.pathsep}{environment.get('PATH', '')}",
                 "PII_PORT": str(free_port()),
+                # Never the default path: the user's own server listens there.
+                "PII_SOCKET": str(self.home / "run" / "pii.sock"),
                 "PII_SERVER_LOG": str(self.home / "server.log"),
             }
         )
@@ -1260,6 +1262,7 @@ class PilotTests(InstallerHarness):
             extra_env={
                 "TMPDIR": str(temp),
                 "PII_PORT": "",
+                "PII_SOCKET": str(socket_path),
                 "PII_SERVER_MODE": "rules",
                 "FAKE_PII_RESPONSE": self.SPAN_RESPONSE,
                 "FAKE_PII_PID_FILE": str(pid_file),
@@ -1274,6 +1277,53 @@ class PilotTests(InstallerHarness):
         self.assertIn("rules server warm, smoke test flagged 1 span(s)", result.stdout)
         self.assertEqual(socket_path.parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual(socket_path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_client_that_looks_for_the_old_socket_is_declined(self) -> None:
+        self.add_agent("claude")
+        (self.release / "pii-hook-linux-x86_64").write_text(
+            RUNNABLE_CLIENT.replace("unix-v2", "unix-v1")
+        )
+
+        result = self.run_installer("--no-codex")
+
+        self.assertIn("Could not install the native hook command", result.stderr)
+        self.assertFalse((self.installed_dir() / CLIENT_FILE).exists())
+
+    def test_the_default_install_finds_servers_in_every_temp_folder(self) -> None:
+        """v1.2.0 put one server in each temp folder. Runs the finder alone, on a made-up
+        process list, so no real server is touched."""
+        text = INSTALL.read_text()
+        finder = text[text.index("server_pids() {") :]
+        finder = finder[: finder.index("\n}\n") + 3]
+        uid = os.geteuid()
+        listing = "\n".join(
+            (
+                f"{uid} 11 python /h/pii/server.py --mode tagger --socket /tmp/agent-seatbelt-{uid}/pii.sock",
+                f"{uid} 12 python /h/pii/server.py --mode tagger --socket /var/T//agent-seatbelt-{uid}/pii.sock",
+                f"{uid} 13 python /h/pii/server.py --mode tagger --socket /tmp/chosen/pii.sock",
+                f"{uid + 1} 14 python /h/pii/server.py --mode tagger --socket /tmp/agent-seatbelt-{uid}/pii.sock",
+                f"{uid} 15 vim /h/notes --socket /tmp/agent-seatbelt-{uid}/pii.sock",
+            )
+        )
+        for chosen, expected in (("", ["11", "12"]), ("/tmp/chosen/pii.sock", ["13"])):
+            found = subprocess.run(
+                [
+                    BASH,
+                    "-c",
+                    f'ps() {{ printf "%s\\n" "$LISTING"; }}\n{finder}\nserver_pids',
+                ],
+                env={
+                    **os.environ,
+                    "LISTING": listing,
+                    "PORT": "",
+                    "PII_SOCKET": chosen,
+                    "SOCKET": chosen or f"/tmp/agent-seatbelt-{uid}/pii.sock",
+                },
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(found.stdout.split(), expected, chosen or "default")
 
     def test_pilot_declines_a_shared_runtime_directory(self) -> None:
         result, socket_path = self.private_pilot(public_directory=True)

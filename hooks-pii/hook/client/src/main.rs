@@ -30,7 +30,7 @@ unsafe extern "C" {
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments == ["--transport-version"] {
-        println!("unix-v1");
+        println!("unix-v2");
         return;
     }
     let mut payload = Vec::new();
@@ -124,9 +124,9 @@ fn exchange(request: &[u8]) -> Option<Vec<u8>> {
 
     // This process's effective user owns both filesystem entries.
     let uid = unsafe { geteuid() };
-    let directory = Path::new(&setting("TMPDIR", "/tmp")).join(format!("agent-seatbelt-{uid}"));
-    let socket = directory.join("pii.sock");
-    let parent = directory.symlink_metadata().ok()?;
+    let socket = setting("PII_SOCKET", &format!("/tmp/agent-seatbelt-{uid}/pii.sock"));
+    let socket = Path::new(&socket);
+    let parent = socket.parent()?.symlink_metadata().ok()?;
     let entry = socket.symlink_metadata().ok()?;
     if !parent.is_dir()
         || parent.uid() != uid
@@ -148,12 +148,15 @@ fn exchange_stream<S: Read + Write>(
     set_read_timeout: impl Fn(&S, Option<Duration>) -> io::Result<()>,
 ) -> Option<Vec<u8>> {
     let deadline = Instant::now() + REQUEST_TIMEOUT;
+    set_read_timeout(&stream, Some(REQUEST_TIMEOUT)).ok()?;
     stream.write_all(request).ok()?;
     let mut response = Vec::new();
     let mut chunk = [0u8; 16384];
     loop {
         let remaining = deadline.checked_duration_since(Instant::now())?;
-        set_read_timeout(&stream, Some(remaining)).ok()?;
+        // macOS refuses a new timeout once the server has closed its end, with the
+        // answer still to read. The timeout set before then stays in force.
+        let _ = set_read_timeout(&stream, Some(remaining));
         match stream.read(&mut chunk).ok()? {
             0 => return Some(response),
             read => response.extend_from_slice(&chunk[..read]),
