@@ -36,6 +36,8 @@ from hook_harness import (
     HookHarness,
     HookRunner,
     free_port,
+    started_servers,
+    stop_started_servers,
     tools_available,
 )
 
@@ -81,21 +83,53 @@ def clear_lock(port: int) -> None:
             lock_path(port).rmdir()
 
 
-def listening_pids(port: int) -> list[int]:
-    result = subprocess.run(
-        ["lsof", "-ti", f"tcp:{port}"],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    return [int(line) for line in result.stdout.split() if line.strip().isdigit()]
+class PortCleanupTests(unittest.TestCase):
+    """The cleanup stops the test's own server and leaves other programs alone."""
 
+    def start(self, *arguments: str) -> subprocess.Popen:
+        process = subprocess.Popen(
+            [sys.executable, *arguments],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
 
-def kill_listener(port: int) -> None:
-    """The hook launches the detector with nohup, so the test must reap it."""
-    for pid in listening_pids(port):
-        with contextlib.suppress(OSError):
-            os.kill(pid, 15)
+    def wait_for_listener(self, port: int) -> None:
+        for _ in range(100):
+            with contextlib.suppress(OSError):
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                return
+            time.sleep(0.05)
+        self.fail(f"nothing listens on port {port}")
+
+    def test_an_unrelated_listener_survives(self) -> None:
+        port = free_port()
+        listen = (
+            "import socket, time; "
+            f"server = socket.create_server(('127.0.0.1', {port})); time.sleep(60)"
+        )
+        unrelated = self.start("-c", listen)
+        self.wait_for_listener(port)
+
+        self.assertEqual(started_servers(port), [])
+        stop_started_servers(port)
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            unrelated.wait(timeout=0.5)
+
+    def test_the_server_of_the_test_is_stopped(self) -> None:
+        port = free_port()
+        server = self.start(
+            str(FAKE_SERVER_PATH), "--port", str(port), "--mode", "rules"
+        )
+        self.wait_for_listener(port)
+
+        self.assertEqual(started_servers(port), [server.pid])
+        stop_started_servers(port)
+
+        server.wait(timeout=5)
 
 
 class ArgumentTests(HookHarness):
@@ -745,7 +779,7 @@ class AutostartHarness(HookRunner):
         self.detector_port = free_port()
         clear_lock(self.detector_port)
         self.addCleanup(clear_lock, self.detector_port)
-        self.addCleanup(kill_listener, self.detector_port)
+        self.addCleanup(stop_started_servers, self.detector_port)
 
     def start_env(self, **overrides: str) -> dict[str, str]:
         environment = {
@@ -924,7 +958,7 @@ class ColdStartChecksTests(AutostartHarness):
 
     def cold_port(self) -> int:
         self.detector_port = free_port()
-        self.addCleanup(kill_listener, self.detector_port)
+        self.addCleanup(stop_started_servers, self.detector_port)
         return self.detector_port
 
     def test_each_mode_reads_its_field_before_the_start(self) -> None:
@@ -968,7 +1002,7 @@ class ColdStartChecksTests(AutostartHarness):
                 )
 
                 self.assertEqual((result.stdout, result.stderr), ("", ""))
-                self.assertEqual(listening_pids(port), [])
+                self.assertEqual(started_servers(port), [])
 
     def test_an_encrypted_codex_agent_message_starts_no_server(self) -> None:
         port = self.cold_port()
@@ -982,7 +1016,7 @@ class ColdStartChecksTests(AutostartHarness):
         )
 
         self.assertEqual((result.stdout, result.stderr), ("", ""))
-        self.assertEqual(listening_pids(port), [])
+        self.assertEqual(started_servers(port), [])
 
     def test_a_background_task_id_starts_no_server(self) -> None:
         port = self.cold_port()
@@ -993,7 +1027,7 @@ class ColdStartChecksTests(AutostartHarness):
         )
 
         self.assertEqual((result.stdout, result.stderr), ("", ""))
-        self.assertEqual(listening_pids(port), [])
+        self.assertEqual(started_servers(port), [])
 
     def test_a_codex_agent_name_starts_no_server(self) -> None:
         port = self.cold_port()
@@ -1004,7 +1038,7 @@ class ColdStartChecksTests(AutostartHarness):
         )
 
         self.assertEqual((result.stdout, result.stderr), ("", ""))
-        self.assertEqual(listening_pids(port), [])
+        self.assertEqual(started_servers(port), [])
 
     def test_an_unparsable_payload_starts_no_server(self) -> None:
         port = self.cold_port()
@@ -1015,7 +1049,7 @@ class ColdStartChecksTests(AutostartHarness):
         self.assertIn(
             "could not parse its own input", json.loads(result.stdout)["systemMessage"]
         )
-        self.assertEqual(listening_pids(port), [])
+        self.assertEqual(started_servers(port), [])
 
     def test_a_server_that_appears_in_another_mode_is_reported(self) -> None:
         """The request found no server, and by the start one answers in another mode.

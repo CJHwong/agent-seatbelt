@@ -24,7 +24,6 @@ No test starts a server, downloads anything, or needs a model dependency.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -40,7 +39,7 @@ import time
 import unittest
 
 from fake_pii_server import stop_socket_fixture
-from hook_harness import free_port
+from hook_harness import free_port, started_servers, stop_started_servers
 
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -273,14 +272,8 @@ class InstallerHarness(unittest.TestCase):
         return source
 
     def reap(self, port: int) -> None:
-        """Kill whatever is listening. The pilot leaves its server running."""
-        listing = subprocess.run(
-            ["lsof", "-ti", f"tcp:{port}"], text=True, capture_output=True, check=False
-        )
-        for pid in listing.stdout.split():
-            if pid.isdigit():
-                with contextlib.suppress(OSError):
-                    os.kill(int(pid), 15)
+        """Stop the server that the pilot leaves running."""
+        stop_started_servers(port)
 
     def write_fake_uv(self, record: Path) -> None:
         """A uv that records each call, and builds the venv the launcher execs.
@@ -1839,11 +1832,8 @@ class SideEffectTests(InstallerHarness):
         port = free_port()
         self.run_installer("--no-codex", extra_env={"PII_PORT": str(port)})
 
-        listing = subprocess.run(
-            ["lsof", "-ti", f"tcp:{port}"], text=True, capture_output=True, check=False
-        )
         self.assertEqual(
-            listing.stdout.strip(), "", "the installer left a server running"
+            started_servers(port), [], "the installer left a server running"
         )
 
     def test_rules_mode_installs_without_a_model_toolchain(self) -> None:
