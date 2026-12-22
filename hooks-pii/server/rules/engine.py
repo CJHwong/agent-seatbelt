@@ -108,6 +108,16 @@ BANK_ACCOUNT_PATTERN = re.compile(
     r"(?i)\b(?:account|acct)(?:\s+(?:number|no\.?))?"
     r"\s*(?:is|=|:)?\s*(?P<value>\d{8,})\b"
 )
+# The account word in Chinese, Japanese or Korean, then the number with or without its
+# hyphens. Nine digits at least, because a date has eight.
+CJK_ACCOUNT_PATTERN = re.compile(
+    r"(?:帳號|账号|帳戶|账户|口座番号|계좌번호)\s*(?:是|為|为|：|:|=)?\s*"
+    r"(?P<value>\d(?:[ -]?\d){8,18})(?!\d)"
+)
+# A Taiwanese identity number on the same line as the word for the identity card.
+TAIWAN_ID_PATTERN = re.compile(
+    r"身[分份][證证][^\n\d]{0,20}?(?<![A-Za-z])(?P<value>[A-Z][1289]\d{8})(?!\d)"
+)
 IBAN_PATTERN = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b")
 # The same guard as the address rule: refuse a word character on either side,
 # refuse to sit inside a longer dotted run, and let a full stop end a sentence.
@@ -276,6 +286,8 @@ RULE_KEYWORDS: dict[re.Pattern[str], tuple[str, ...]] = {
     PHONE_PATTERN: (),
     CARD_PATTERN: (),
     BANK_ACCOUNT_PATTERN: ("acc",),
+    CJK_ACCOUNT_PATTERN: ("帳號", "账号", "帳戶", "账户", "口座番号", "계좌번호"),
+    TAIWAN_ID_PATTERN: ("身分證", "身份證", "身分证", "身份证"),
     IBAN_PATTERN: (),
     IP_PATTERN: (),
     AWS_ACCESS_KEY_PATTERN: ("akia",),
@@ -710,6 +722,10 @@ def _scan_spans(text: str) -> list[dict[str, object]]:
     _append_matches(
         text, found, BANK_ACCOUNT_PATTERN, "account_number", spans, group_name="value"
     )
+    for pattern in (CJK_ACCOUNT_PATTERN, TAIWAN_ID_PATTERN):
+        _append_matches(
+            text, found, pattern, "account_number", spans, group_name="value"
+        )
     _append_matches(text, found, IBAN_PATTERN, "account_number", spans)
     _append_ip_matches(found, spans)
 
