@@ -670,6 +670,28 @@ SECRET_ALLOWLISTS = {
 DOTTED_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 METHOD_NAME = re.compile(r"\A[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.[a-z]+(?:_[a-z]+)*\Z")
 
+# Code that reads a secret from elsewhere holds no secret: process.env.APP_PASSWORD,
+# self.password, tokens[i], load_token(path), or a type name. Every part must be words,
+# with digits only at the end of one, because a real token mixes them. A quoted value is
+# text, so none of this applies to it.
+# Each letter, digit and "_" can match in one place only, so a long name costs no backtracking.
+CODE_NAME = r"_*[A-Za-z]+\d{0,5}(?:_+[A-Za-z]+\d{0,5})*"
+CODE_REFERENCE = re.compile(
+    # An object that code reads fields from.
+    rf"(?:process\.env|import\.meta\.env|os\.environ|sys\.argv|self|cls|this|settings|config)"
+    rf"(?:\.{CODE_NAME})+(?![\w.])"
+    r"|sys\.argv\b"
+    # A field that names a secret, as in user.password.
+    rf"|{CODE_NAME}(?:\.{CODE_NAME})*\.(?:password|passphrase|token|secret|api_?key)\b(?![.(])"
+    # A call. Its arguments start as code does, not as a note in brackets: "(rotate it)".
+    # A quoted argument must be a setting's name, because Some("...") wraps a real value.
+    rf"|{CODE_NAME}(?:\.{CODE_NAME})*\((?=\)|[\"'`][A-Z]+(?:_[A-Z0-9]+)+[\"'`]|[A-Za-z_][\w.]*[,)=\[(])"
+    rf"|{CODE_NAME}(?:\.{CODE_NAME})*\[\w+\]"
+    rf"|{CODE_NAME}::"
+    # A type, in TypeScript, Rust or Python.
+    r"|(?:string|boolean|number|String|Option|Optional)\b(?=\s*[;,)}|\]<\[]|\s*$)"
+)
+
 # What each engine answers: the matches of every pattern that matched.
 Matches = dict[re.Pattern[str], list]
 
@@ -819,7 +841,7 @@ def _append_secret_matches(
             continue
         if any(allowed.search(secret) for allowed in allowlist):
             continue
-        if _is_method_call(text, start):
+        if _is_method_call(text, start) or _is_code_reference(text, start):
             continue
         end = _trim_secret_end(text, start, end)
         if start >= end:
@@ -834,6 +856,11 @@ def _is_method_call(text: str, start: int) -> bool:
     return bool(
         name and text.startswith("(", name.end()) and METHOD_NAME.search(name.group())
     )
+
+
+def _is_code_reference(text: str, start: int) -> bool:
+    quoted = start > 0 and text[start - 1] in "\"'`"
+    return not quoted and CODE_REFERENCE.match(text, start) is not None
 
 
 def _shannon_entropy(value: str) -> float:

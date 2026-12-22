@@ -98,6 +98,10 @@ identity numbers were file data and generated ids:
 So an identity number in another form, far from any word that names it, gives no warning. The rules still
 flag cards, IBANs, keyed bank accounts and keyed secrets.
 
+A keyed secret must be a value. The rules skip code that reads one from elsewhere, such as
+`process.env.APP_PASSWORD`, `user.password`, `load_token(path)`, `tokens[i]` or `password: string`.
+A quoted value always counts as a value, and so does one that a call wraps, as in `Some("...")`.
+
 Rules also add a handle found in an `author=`, `reviewer:` or `github:` field. Only the
 `secret` and `account_number` findings of the deterministic rules join the result. The
 other rules flag every URL and email by shape, so they would put back what the tagger's
