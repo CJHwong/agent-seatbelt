@@ -1098,6 +1098,34 @@ class UnixSocketTests(HookRunner):
         self.assertEqual(pid_file.read_text(), first)
         self.assertEqual(list(other.iterdir()), [])
 
+    @unittest.skipUnless(HOOK_CLIENT, "needs the built client in PII_TEST_HOOK_CLIENT")
+    def test_the_client_reaches_the_detector_without_the_script(self) -> None:
+        """A client that looks elsewhere hands off to check.sh, which hides the fault.
+        With no check.sh beside it, only the client itself can get the answer."""
+        self.prompt()
+        client = self.socket.parent.parent / "alone" / "hook"
+        client.parent.mkdir()
+        client.write_bytes(Path(HOOK_CLIENT).read_bytes())
+        client.chmod(0o755)
+
+        result = subprocess.run(
+            [str(client), "--mode", "prompt"],
+            input=json.dumps({"prompt": "send this secret"}),
+            env={
+                **os.environ,
+                **self.environment,
+                "TMPDIR": "/nonexistent",
+                "PII_SERVER_MODE": self.server_mode,
+                "PII_ACTION_MODE": "block",
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+        self.assertEqual(json.loads(result.stdout).get("decision"), "block")
+
     def test_every_part_names_the_same_default_socket(self) -> None:
         """The path must not follow TMPDIR: a session with its own would start its own
         server. A test cannot use the real path, because the user's server is there."""
