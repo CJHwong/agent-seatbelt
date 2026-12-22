@@ -113,6 +113,13 @@ CJK_ACCOUNT_PATTERN = re.compile(
     r"(?:帳號|账号|帳戶|账户|口座番号|계좌번호)\s*(?:是|為|为|：|:|=)?\s*"
     r"(?P<value>\d(?:[ -]?\d){8,18})(?!\d)"
 )
+# A currency code, then a number in hyphenated groups, as a table of bank accounts lists
+# them. Nine digits at least, because a date has eight. An amount has no hyphens.
+CURRENCY_CODES = ("USD", "HKD", "CNY", "CNH", "RMB", "TWD", "NTD", "EUR", "GBP", "JPY")
+CURRENCY_ACCOUNT_PATTERN = re.compile(
+    r"\b(?:" + "|".join(CURRENCY_CODES) + r")\s*[:：]\s*"
+    r"(?P<value>(?=(?:-?\d){9,20}(?![\d-]))\d{2,6}(?:-\d{1,9}){2,4})(?![\d-])"
+)
 # A Taiwanese identity number on the same line as the word for the identity card.
 TAIWAN_ID_PATTERN = re.compile(
     r"身[分份][證证][^\n\d]{0,20}?(?<![A-Za-z])(?P<value>[A-Z][1289]\d{8})(?!\d)"
@@ -185,8 +192,9 @@ ENVIRONMENT_SUFFIX = (
     r"(?:[_-](?:prod(?:uction)?|stag(?:e|ing)|dev|test|sit|uat|qa|\d{1,2})){0,2}"
 )
 CONTEXT_VALUE = (
-    ENVIRONMENT_SUFFIX + r"(?![a-z0-9_])\s*[\"']?\s*(?:is|=|:)\s*"
-    r"(?P<quote>[\"'`]?)(?P<value>"
+    # JSON inside a JSON string escapes its quotes: \"token\": \"...\".
+    ENVIRONMENT_SUFFIX + r"(?![a-z0-9_])\s*(?:\\{0,3}[\"'])?\s*(?:is|=|:)\s*"
+    r"(?P<quote>(?:\\{0,3}[\"'`])?)(?P<value>"
     r"[a-z0-9][a-z0-9._~+/=:@$!%*&?{}-]{7,}"
     r")(?(quote)(?P=quote))"
 )
@@ -195,6 +203,13 @@ GENERIC_SECRET_CONTEXT_PATTERN = re.compile(
 )
 GENERIC_PASSWORD_CONTEXT_PATTERN = re.compile(
     r"(?ix)(?<![a-z0-9])" + PASSWORD_CONTEXT_KEYS + CONTEXT_VALUE
+)
+# A password in a sentence, with only a space before it: "user admin, password k3yhole77".
+# It must mix letters and digits, or every sentence about passwords would match.
+PROSE_PASSWORD_PATTERN = re.compile(
+    r"(?i)(?<![a-z0-9_-])(?:password|passphrase)[ \t]+(?P<quote>[\"'`]?)"
+    r"(?P<value>(?=[a-z._~!@#$%^&*-]*\d)(?=[\d._~!@#$%^&*-]*[a-z])"
+    r"[a-z0-9][a-z0-9._~!@#$%^&*-]{7,63})(?(quote)(?P=quote))(?![^\s\"'`.,;:)\]])"
 )
 BEARER_SECRET_PATTERN = re.compile(r"(?i)\bBearer\s+(?P<value>[A-Za-z0-9._~+/=-]{20,})")
 BASIC_SECRET_PATTERN = re.compile(r"(?i)\bBasic\s+(?P<value>[A-Za-z0-9+/]{16,}={0,2})")
@@ -286,6 +301,7 @@ RULE_KEYWORDS: dict[re.Pattern[str], tuple[str, ...]] = {
     CARD_PATTERN: (),
     BANK_ACCOUNT_PATTERN: ("acc",),
     CJK_ACCOUNT_PATTERN: ("帳號", "账号", "帳戶", "账户", "口座番号", "계좌번호"),
+    CURRENCY_ACCOUNT_PATTERN: tuple(code.lower() for code in CURRENCY_CODES),
     TAIWAN_ID_PATTERN: ("身分證", "身份證", "身分证", "身份证"),
     IBAN_PATTERN: (),
     IP_PATTERN: (),
@@ -350,6 +366,7 @@ RULE_KEYWORDS: dict[re.Pattern[str], tuple[str, ...]] = {
         "credential",
     ),
     GENERIC_PASSWORD_CONTEXT_PATTERN: ("pass",),
+    PROSE_PASSWORD_PATTERN: ("pass",),
     BEARER_SECRET_PATTERN: ("bearer",),
     BASIC_SECRET_PATTERN: ("basic",),
     DATABASE_URL_SECRET_PATTERN: ("://",),
@@ -642,6 +659,7 @@ SECRET_RULES: tuple[tuple[re.Pattern[str], str | None], ...] = (
     (SECRET_CONTEXT_PATTERN, "value"),
     (GENERIC_SECRET_CONTEXT_PATTERN, "value"),
     (GENERIC_PASSWORD_CONTEXT_PATTERN, "value"),
+    (PROSE_PASSWORD_PATTERN, "value"),
     (BEARER_SECRET_PATTERN, "value"),
     (BASIC_SECRET_PATTERN, "value"),
     (DATABASE_URL_SECRET_PATTERN, "value"),
@@ -707,6 +725,10 @@ CODE_REFERENCE = re.compile(
     r"|(?:string|boolean|number|String|Option|Optional)\b(?=\s*[;,)}|\]<\[]|\s*$)"
 )
 
+# A text that is one 128-bit value in hex and nothing else, as `openssl rand -hex 16`
+# prints a new key. An MD5 sum looks the same, but a tool prints a file name beside it.
+LONE_HEX_KEY = re.compile(r"\s*(?P<value>[0-9a-f]{32})\s*")
+
 # What each engine answers: the matches of every pattern that matched.
 Matches = dict[re.Pattern[str], list]
 
@@ -721,7 +743,7 @@ def _scan_spans(text: str) -> list[dict[str, object]]:
     _append_matches(
         text, found, BANK_ACCOUNT_PATTERN, "account_number", spans, group_name="value"
     )
-    for pattern in (CJK_ACCOUNT_PATTERN, TAIWAN_ID_PATTERN):
+    for pattern in (CJK_ACCOUNT_PATTERN, CURRENCY_ACCOUNT_PATTERN, TAIWAN_ID_PATTERN):
         _append_matches(
             text, found, pattern, "account_number", spans, group_name="value"
         )
@@ -750,6 +772,11 @@ def _scan_spans(text: str) -> list[dict[str, object]]:
             skip_placeholders=False,
         )
     _append_csv_secret_matches(text, spans)
+    lone = LONE_HEX_KEY.fullmatch(text)
+    if lone:
+        spans.append(
+            {"start": lone.start("value"), "end": lone.end("value"), "label": "secret"}
+        )
 
     _append_matches(text, found, ISO_DATE_PATTERN, "private_date", spans)
     _append_matches(text, found, MONTH_DATE_PATTERN, "private_date", spans)

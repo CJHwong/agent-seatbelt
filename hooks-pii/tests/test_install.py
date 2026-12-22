@@ -67,6 +67,7 @@ SERVER_FILES = (
     "detectors/redact_torch.py",
     "detectors/privacy_filter.py",
     "detectors/tagger.py",
+    "detectors/secret_judge.py",
     "rules/__init__.py",
     "rules/engine.py",
     "rules/harmless.py",

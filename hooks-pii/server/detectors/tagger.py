@@ -38,13 +38,14 @@ from pathlib import Path
 
 import numpy as np  # ty: ignore[import-not-found]
 import onnxruntime  # ty: ignore[import-not-found]
+from detectors.secret_judge import JUDGE_GRAPH, load_judge
 from rules.engine import ENVIRONMENT_SUFFIX, deterministic_spans, merge_spans
 from rules.tagger_rules import apply_chain
 from tokenizers import Tokenizer  # ty: ignore[import-not-found]
 
-# Release 2026.10 of the model repository.
+# Release 2026.12 of the model repository.
 TAGGER_REPO = "cjhwong/seatbelt-pii-tagger"
-TAGGER_REVISION = "b6a894eafd18475b3dad4620def0017ce9589838"
+TAGGER_REVISION = "99e876aaba8e4ccf898d7daa65e16e53edacdc38"
 CACHE_DIR = Path.home() / ".cache" / "pii-tagger"
 GRAPH_INT8 = "model.int8.onnx"
 GRAPH_FP32 = "model.onnx"
@@ -192,7 +193,7 @@ def download(graph: str) -> Path:
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     package = COREML_FILES if neural_engine_available() else ()
-    for name in (graph, *REQUIRED_FILES, *package):
+    for name in (graph, *REQUIRED_FILES, JUDGE_GRAPH, *package):
         hf_hub_download(
             repo_id=TAGGER_REPO,
             filename=name,
@@ -547,6 +548,7 @@ class TaggerModel:
         self.outside = self.labels.index("O")
         self.persons = read_names(folder / "persons.txt.gz")
         self.places = read_names(folder / "places.txt.gz")
+        self.judge = load_judge(folder, self.tokenizer)
 
     def predict(self, text: str) -> list[dict[str, object]]:
         if not text:
@@ -566,6 +568,8 @@ class TaggerModel:
         rule_spans = [
             span for span in deterministic_spans(text) if span["label"] in RULE_LABELS
         ]
+        if self.judge is not None:
+            model_spans = self.judge.drop_harmless(text, model_spans, rule_spans)
         return merge_spans(text, rule_spans + model_spans)
 
     def rules_only(self, text: str) -> list[dict[str, object]]:

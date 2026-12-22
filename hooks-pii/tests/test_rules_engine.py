@@ -1012,6 +1012,77 @@ class RuleFalsePositiveTests(unittest.TestCase):
         )
 
 
+class EscapedJsonTests(unittest.TestCase):
+    """JSON inside a JSON string, as a tool result in a session log holds it."""
+
+    def secrets(self, text: str) -> list[str]:
+        spans = engine.deterministic_spans(text)
+        return [str(s["text"]) for s in spans if s["label"] == "secret"]
+
+    def test_a_key_in_escaped_json_is_found(self) -> None:
+        for slashes in ("", "\\", "\\\\\\"):
+            quote = slashes + '"'
+            for key in ("token", "db_password"):
+                text = f"{{{quote}{key}{quote}: {quote}4f9ac81e07bd2356{quote}}}"
+                with self.subTest(text=text):
+                    self.assertEqual(self.secrets(text), ["4f9ac81e07bd2356"])
+
+    def test_words_in_escaped_json_are_not(self) -> None:
+        for value in ("not-a-secret", "X-GATEWAY-TOKEN", "<your token>"):
+            text = f'{{\\"token\\": \\"{value}\\"}}'
+            with self.subTest(text=text):
+                self.assertEqual(self.secrets(text), [])
+
+
+class ReplayMissTests(unittest.TestCase):
+    """Two forms that a replay of real sessions showed the tagger misses."""
+
+    def found(self, text: str, label: str) -> list[str]:
+        spans = engine.deterministic_spans(text)
+        return [str(s["text"]) for s in spans if s["label"] == label]
+
+    def test_a_bank_account_after_its_currency_is_found(self) -> None:
+        for number in ("012-345-67890123", "012-345678-901", "012-345-6-7890123"):
+            with self.subTest(number=number):
+                text = f"NCB HKD:{number} | 10120 HK BANK"
+                self.assertEqual(self.found(text, "account_number"), [number])
+
+    def test_dates_and_amounts_after_a_currency_are_not(self) -> None:
+        for text in ("USD: 2026-12-22", "HKD: 1,234,567,890", "USD: 10-20-30"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text, "account_number"), [])
+
+    def test_a_password_in_a_sentence_is_found(self) -> None:
+        for quote in ("", "`", '"'):
+            text = f"user admin, password {quote}kryhole77{quote} (sandbox)"
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text, "secret"), ["kryhole77"])
+
+    def test_words_after_password_are_not(self) -> None:
+        for text in (
+            "the password protected file",
+            "a password manager2/vault path",
+            "set password reset_token(1)",
+            "password 12345678 is digits only",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text, "secret"), [])
+
+
+class LoneHexKeyTests(unittest.TestCase):
+    def test_only_a_text_that_is_nothing_else_is_a_key(self) -> None:
+        key = "4f9ac81e07bd23564f9ac81e07bd2356"
+        for text, count in (
+            (f"{key}\n", 1),
+            (f"{key}  notes.txt\n", 0),
+            (f"{key}\n{key}\n", 0),
+            (f"{key}00000000\n", 0),
+        ):
+            with self.subTest(text=text):
+                spans = engine.deterministic_spans(text)
+                self.assertEqual(sum(s["label"] == "secret" for s in spans), count)
+
+
 class CjkNumberTests(unittest.TestCase):
     def values(self, text: str) -> list[str]:
         spans = engine.deterministic_spans(text)
