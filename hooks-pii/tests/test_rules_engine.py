@@ -13,6 +13,7 @@ import re
 import sys
 import types
 import unicodedata
+import time
 import unittest
 from pathlib import Path
 from typing import cast
@@ -935,6 +936,60 @@ class RuleFalsePositiveTests(unittest.TestCase):
         self.assertEqual(
             span_texts('"secret": "0.65x43210987654321"'), {"0.65x43210987654321"}
         )
+
+    def test_a_context_value_that_code_reads_from_elsewhere_is_not_a_secret(
+        self,
+    ) -> None:
+        for text in (
+            "const PASSWORD = process.env.ACE123_PASSWORD;",
+            'const PASSWORD = process.env.APP_PASSWORD ?? "";',
+            "client.login(username=user.username, password=self.password)",
+            "password: this.adminPassword,",
+            "headers={'X-ADMIN-TOKEN': settings.ADMIN_TOKEN}",
+            "report, secret = sys.argv[1], 2",
+            "token = getClassToken(action_class)",
+            "final secret = secureRandom();",
+            "return { password: required('APP_PASSWORD') };",
+            "var token = tokens[i];",
+            "let token = request_body::<Value>();",
+            "entity.password = user.password",
+            "login(username=user.username, password=user.password)",
+            "var token = state.tokens[i];",
+            "function login(password: string): void",
+            "interface Login { password: string; }",
+        ):
+            self.assertEqual(span_texts(text), set(), text)
+
+    def test_a_context_value_that_only_looks_like_code_stays_a_secret(self) -> None:
+        for text, value in (
+            ("password = 'process.env.PASSWORD'", "process.env.PASSWORD"),
+            ('password: "self.password"', "self.password"),
+            ("password=summerdays(rotate it)", "summerdays(rotate"),
+            ("api_key=q7Wm2Xz9Lp4T(old)", "q7Wm2Xz9Lp4T"),
+            ("PASSWORD=summerdays; run", "summerdays"),
+            ("password: stringbean", "stringbean"),
+            ('password = Some("sjwabjqe")', 'Some("sjwabjqe")'),
+            ("set password=password('wkonlkqe')", "password('wkonlkqe')"),
+            ("password: correct.horse.battery", "correct"),
+            ("password: selfmade.dragon", "selfmade"),
+            ("password=self.x9Kq2mZ7", "self"),
+        ):
+            found = span_texts(text)
+            self.assertTrue(
+                any(value in one or one in value for one in found), (text, found)
+            )
+
+    def test_a_long_name_is_checked_in_linear_time(self) -> None:
+        for name in (
+            "a" * 50_000,
+            "aB" * 25_000,
+            "a_" * 25_000,
+            "a1_" * 16_000,
+            "a." * 25_000,
+        ):
+            started = time.monotonic()
+            engine.CODE_REFERENCE.match(name + "!")
+            self.assertLess(time.monotonic() - started, 0.5, name[:6])
 
     def test_a_context_value_that_a_call_follows_is_a_function_name(self) -> None:
         for text in (
