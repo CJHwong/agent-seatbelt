@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
-import numpy as np  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[import-not-found]
 
 from detectors import secret_judge
 from detectors.secret_judge import MAX_JUDGED, SecretJudge, load_judge

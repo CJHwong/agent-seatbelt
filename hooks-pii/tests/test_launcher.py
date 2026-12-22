@@ -129,7 +129,7 @@ exit 0
                 prefix = f"uv pip install --python {venv}/bin/python -r "
                 self.assertTrue(lines[1].startswith(prefix), lines[1])
                 self.assertEqual(
-                    Path(lines[1][len(prefix):]).resolve(),
+                    Path(lines[1][len(prefix) :]).resolve(),
                     (SERVER_DIR / f"requirements-{mode}.txt").resolve(),
                 )
                 self.assertEqual(
@@ -191,7 +191,7 @@ exit 0
         restricted.mkdir()
         for name in ("bash", "dirname", "mkdir", "cat", "chmod", "awk"):
             target = shutil.which(name)
-            self.assertIsNotNone(target, name)
+            assert target is not None, name
             (restricted / name).symlink_to(target)
         fallback = restricted / "sha256sum"
         fallback.write_text("#!/bin/sh\necho test-hash\n", encoding="utf-8")

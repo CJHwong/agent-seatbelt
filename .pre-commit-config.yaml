@@ -19,6 +19,6 @@ repos:
         args: [--fix]
       - id: ruff-format
   - repo: https://github.com/allganize/ty-pre-commit
-    rev: v0.0.15
+    rev: v1.5.0
     hooks:
       - id: ty-check

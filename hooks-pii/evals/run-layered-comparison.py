@@ -27,31 +27,35 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, cast
 
-from classifinder_engine import (  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[import-not-found]
+from classifinder_engine import (  # ty: ignore[import-not-found]
     scan as classifinder_scan,
 )
-from detect_secrets.core.scan import scan_line  # ty: ignore[unresolved-import]
-from detect_secrets.settings import default_settings  # ty: ignore[unresolved-import]
-import numpy as np  # ty: ignore[unresolved-import]
-
+from detect_secrets.core.scan import scan_line  # ty: ignore[import-not-found]
+from detect_secrets.settings import default_settings  # ty: ignore[import-not-found]
 
 HOOKS_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOOKS_DIR / "tests"))
 sys.path.insert(0, str(HOOKS_DIR / "server"))
 
-from challenge_cases import CASES, validate_cases  # noqa: E402  # ty: ignore[unresolved-import]
-from final_holdout_cases import (  # noqa: E402  # ty: ignore[unresolved-import]
-    FINAL_HOLDOUT_CASES,
-    validate_final_holdout_cases,
+from challenge_cases import (  # noqa: E402  # ty: ignore[import-not-found]
+    CASES,
+    validate_cases,
 )
-from holdout_cases import HOLDOUT_CASES, validate_holdout_cases  # noqa: E402  # ty: ignore[unresolved-import]
-from detectors.redact_torch import (  # noqa: E402  # ty: ignore[unresolved-import]
+from detectors.redact_torch import (  # noqa: E402
     RedactModel,
     deterministic_spans,
     merge_spans,
     viterbi_decode,
 )
-
+from final_holdout_cases import (  # noqa: E402  # ty: ignore[import-not-found]
+    FINAL_HOLDOUT_CASES,
+    validate_final_holdout_cases,
+)
+from holdout_cases import (  # noqa: E402  # ty: ignore[import-not-found]
+    HOLDOUT_CASES,
+    validate_holdout_cases,
+)
 
 CaseRecord = dict[str, object]
 Span = dict[str, object]

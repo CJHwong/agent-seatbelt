@@ -22,9 +22,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import numpy as np  # ty: ignore[unresolved-import]
-import numpy.typing as npt  # ty: ignore[unresolved-import]
-from tokenizers import (  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[import-not-found]
+import numpy.typing as npt  # ty: ignore[import-not-found]
+from tokenizers import (  # ty: ignore[import-not-found]
     Tokenizer,
     models,
     pre_tokenizers,
@@ -36,7 +36,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from detectors import redact
 from detectors.redact import LitertRedactModel
 from detectors.redact_torch import MAX_SEQUENCE_LENGTH, _window_ranges
-
 
 LITE_ID2LABEL = {
     0: "O",

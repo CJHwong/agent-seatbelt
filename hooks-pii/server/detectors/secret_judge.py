@@ -14,9 +14,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import numpy as np  # ty: ignore[unresolved-import]
-import onnxruntime  # ty: ignore[unresolved-import]
-from tokenizers import Tokenizer  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[import-not-found]
+import onnxruntime  # ty: ignore[import-not-found]
+from tokenizers import Tokenizer  # ty: ignore[import-not-found]
 
 JUDGE_GRAPH = "judge.int8.onnx"
 # Fixed on made-up examples before the judge saw the outputs it was measured on.

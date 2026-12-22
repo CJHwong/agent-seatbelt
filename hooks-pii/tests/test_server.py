@@ -15,13 +15,12 @@ import tempfile
 import threading
 import time
 import types
-from collections.abc import Iterator
+from collections.abc import Generator
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar, cast
 from unittest import TestCase
 from unittest.mock import patch
-
 
 SERVER_DIR = Path(__file__).resolve().parents[1] / "server"
 sys.path.insert(0, str(SERVER_DIR))
@@ -345,7 +344,7 @@ ASSET_DIRECTORY = Path("/nonexistent/redact-assets")
 
 
 @contextlib.contextmanager
-def stubbed_redact_module() -> Iterator[None]:
+def stubbed_redact_module() -> Generator[None]:
     """Swap in a Redact module, so the test needs no 88 MB checkpoint."""
     stub_module = types.ModuleType("detectors.redact_torch")
     setattr(stub_module, "RedactModel", StubRedactModel)
@@ -366,7 +365,7 @@ class StubLiteRedactModel:
 
 
 @contextlib.contextmanager
-def stubbed_lite_module() -> Iterator[None]:
+def stubbed_lite_module() -> Generator[None]:
     """Swap in the LiteRT backend, so the test needs no 23 MB graph."""
     stub_module = types.ModuleType("detectors.redact")
     setattr(stub_module, "LitertRedactModel", StubLiteRedactModel)
@@ -387,7 +386,7 @@ class StubTaggerModel:
 
 
 @contextlib.contextmanager
-def stubbed_tagger_module() -> Iterator[None]:
+def stubbed_tagger_module() -> Generator[None]:
     """Swap in the tagger, so the test needs no 35M-parameter release."""
     stub_module = types.ModuleType("detectors.tagger")
     setattr(stub_module, "TaggerModel", StubTaggerModel)

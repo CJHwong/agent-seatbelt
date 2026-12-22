@@ -24,16 +24,14 @@ import time
 from pathlib import Path
 from typing import Callable
 
-
 HOOKS_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOOKS_DIR / "tests"))
 sys.path.insert(0, str(HOOKS_DIR / "server"))
 
-from final_holdout_cases import (  # noqa: E402  # ty: ignore[unresolved-import]
+from final_holdout_cases import (  # noqa: E402  # ty: ignore[import-not-found]
     FINAL_HOLDOUT_CASES,
     validate_final_holdout_cases,
 )
-
 
 Predict = Callable[[str], object]
 
@@ -67,7 +65,7 @@ def memory_peak_mb() -> float:
 
 
 def accelerator_memory_mb(device: object) -> tuple[float, float]:
-    import torch  # ty: ignore[unresolved-import]
+    import torch  # ty: ignore[import-not-found]
 
     device_type = getattr(device, "type", str(device))
     if device_type == "mps":

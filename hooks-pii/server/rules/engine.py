@@ -21,7 +21,6 @@ from typing import Protocol, cast
 from rules.harmless import is_aws_account, is_harmless, is_no_card
 from rules.secrets import PORTED_RULES, SHARED_ALLOWLIST, TOKEN_RATIO_CEILINGS
 
-
 SPAN_PRIORITY = {
     "secret": 6,
     "account_number": 5,
@@ -786,16 +785,16 @@ def _scan_spans(text: str) -> list[dict[str, object]]:
 
 def _find_matches(text: str) -> Matches:
     if _NATIVE_ENGINE is not None:
-        found = _native_matches(text)
+        found = _native_matches(_NATIVE_ENGINE, text)
         if found is not None:
             return found
     return _python_matches(text)
 
 
-def _native_matches(text: str) -> Matches | None:
+def _native_matches(native: NativeEngine, text: str) -> Matches | None:
     """Return the native engine's matches, or None when re must scan the text."""
     try:
-        per_pattern = _NATIVE_ENGINE.scan(text)
+        per_pattern = native.scan(text)
     except (UnicodeEncodeError, ValueError):
         # A lone surrogate cannot cross into Rust, and PCRE2 reports a pattern
         # that hit its resource limit as an error. re handles both.
@@ -1225,8 +1224,8 @@ def merge_spans(text: str, spans: list[dict[str, object]]) -> list[dict[str, obj
         _normalized_spans(text, spans),
         key=lambda span: (
             -SPAN_PRIORITY.get(str(span["label"]), 0),
-            -(int(span["end"]) - int(span["start"])),
-            int(span["start"]),
+            -(cast(int, span["end"]) - cast(int, span["start"])),
+            cast(int, span["start"]),
         ),
     ):
         candidate_start = cast(int, candidate["start"])
@@ -1249,7 +1248,10 @@ def merge_spans(text: str, spans: list[dict[str, object]]) -> list[dict[str, obj
                 }
             )
             _claim_range(claimed_starts, claimed_ranges, start, end)
-    return sorted(selected, key=lambda span: (int(span["start"]), int(span["end"])))
+    return sorted(
+        selected,
+        key=lambda span: (cast(int, span["start"]), cast(int, span["end"])),
+    )
 
 
 def _normalized_spans(

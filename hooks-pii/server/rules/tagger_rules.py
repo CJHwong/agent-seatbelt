@@ -22,7 +22,6 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-
 # The guideline marks a street-level address, never a city or district alone. Only Chinese
 # has a closed set of street-level characters; street names in other languages carry no
 # common marker (Jalan Muhibbah, Intrarea Tabacu), so the check covers Han spans only.
@@ -209,7 +208,7 @@ def username_keys(spans: list[dict], text: str) -> list[dict]:
     added = []
     for pattern in (HANDLE_KEY, HANDLE_CELL):
         for match in pattern.finditer(text):
-            span = {
+            span: dict = {
                 "start": match.start(1),
                 "end": match.end(1),
                 "label": "username",
