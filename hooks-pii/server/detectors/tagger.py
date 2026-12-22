@@ -39,7 +39,7 @@ import numpy as np  # ty: ignore[unresolved-import]
 import onnxruntime  # ty: ignore[unresolved-import]
 from tokenizers import Tokenizer  # ty: ignore[unresolved-import]
 
-from rules.engine import deterministic_spans, merge_spans
+from rules.engine import ENVIRONMENT_SUFFIX, deterministic_spans, merge_spans
 from rules.tagger_rules import apply_chain
 
 # Release 2026.10 of the model repository.
@@ -89,7 +89,9 @@ PROVIDER_PREFIX = re.compile(
 )
 KEY_BEFORE = re.compile(
     r"(pass(word|wd)?|pwd|secret|token|api[_-]?key|(?<![a-z])key|auth\w*|bearer|credential"
-    r"|private[_-]?key|clé( api)?|passwort|contraseña|金鑰|密鑰|密钥|密碼|密码|令牌|トークン|パスワード)\W*$"
+    r"|private[_-]?key|clé( api)?|passwort|contraseña|金鑰|密鑰|密钥|密碼|密码|令牌|トークン|パスワード)"
+    + ENVIRONMENT_SUFFIX
+    + r"\W*$"
 )
 PHONE_FORMAT = re.compile(r"\+?\d{1,4}([-. ]\d{2,4}){2,4}")
 # Letter boundaries, not \b: "_" is a word character, so \b misses bank_account, acct_no

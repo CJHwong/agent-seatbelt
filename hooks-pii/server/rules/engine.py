@@ -169,8 +169,13 @@ PASSWORD_CONTEXT_KEYS = (
     r"(?:database[_-]?password|db[_-]?password|docker[_-]?password|"
     r"password|passphrase)"
 )
+# The environment a key belongs to, or its number, after the key word: API_KEY_PROD.
+# A closed list, because most other words there name no secret, like token_count.
+ENVIRONMENT_SUFFIX = (
+    r"(?:[_-](?:prod(?:uction)?|stag(?:e|ing)|dev|test|sit|uat|qa|\d{1,2})){0,2}"
+)
 CONTEXT_VALUE = (
-    r"(?![a-z0-9_])\s*[\"']?\s*(?:is|=|:)\s*"
+    ENVIRONMENT_SUFFIX + r"(?![a-z0-9_])\s*[\"']?\s*(?:is|=|:)\s*"
     r"(?P<quote>[\"'`]?)(?P<value>"
     r"[a-z0-9][a-z0-9._~+/=:@$!%*&?{}-]{7,}"
     r")(?(quote)(?P=quote))"

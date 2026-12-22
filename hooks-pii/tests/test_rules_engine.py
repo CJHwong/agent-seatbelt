@@ -439,6 +439,38 @@ STRIPE_TEST_KEY = "".join(("sk_", "test_", "abcdefghijklmnopqrstuvwx"))
 
 
 class SecretRuleTests(unittest.TestCase):
+    def test_an_environment_suffix_after_the_key_word_keeps_the_value(self) -> None:
+        for name in (
+            "ES_API_KEY_PROD",
+            "ES_API_KEY_STAGE",
+            "SECRET_KEY_PRODUCTION",
+            "API_TOKEN_STAGING",
+            "CLIENT_SECRET_DEV",
+            "DB_PASSWORD_TEST",
+            "PASSWORD_SIT",
+            "TOKEN_UAT",
+            "api_key_qa",
+            "api-key-prod",
+            "API_KEY_2",
+            "API_KEY_PROD_2",
+        ):
+            text = f"{name}=aB3dE5fG7hJ9kL1m"
+            self.assertEqual(
+                span_tuples(text), [(len(name) + 1, len(text), "secret")], name
+            )
+
+    def test_another_word_after_the_key_word_names_no_secret(self) -> None:
+        for name in (
+            "token_count",
+            "token_type",
+            "secret_name",
+            "api_key_id",
+            "password_reset_url",
+            "token_product",
+            "token_testing_mode",
+        ):
+            self.assertEqual(span_tuples(f"{name}=aB3dE5fG7hJ9kL1m"), [], name)
+
     def test_each_secret_family_reports_only_its_value(self) -> None:
         samples = (
             (
