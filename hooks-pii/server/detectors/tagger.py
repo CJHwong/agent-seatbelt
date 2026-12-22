@@ -32,6 +32,7 @@ import platform
 import re
 import sys
 import threading
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -75,17 +76,20 @@ THREADS_PER_CALL = 3
 RULE_LABELS = {"secret", "account_number"}
 JOIN_TOUCHING = {"secret"}
 # The tagger's own secret and account_number spans, checked against 83,000 real warnings
-# from coding-agent sessions. Half its secrets were bare runs of letters and digits, mostly
-# base64 file data and generated ids, and a judge found none of about 160 sampled real.
-# Real secrets sat after a key word or carried a provider prefix. Its account numbers were
-# order, run and record ids: none of about 200 sampled was a real account number, and 3
-# were phone numbers. The rules still flag cards, IBANs, keyed bank accounts and keyed
-# secrets, so these drops touch the model only.
-BARE_SECRET = re.compile(r"[A-Za-z0-9+/=]+")
-HEX = re.compile(r"[0-9a-fA-F]+")
-PROVIDER_PREFIX = re.compile(
-    r"(AKIA|ASIA|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpr]-|sk-|AIza|hf_|npm_|shpat_|SG\.)"
+# from coding-agent sessions. Half its secrets were pieces of base64 file data. Dropping
+# every bare run of letters and digits removed those, but also real AWS and Elastic keys
+# with no key word right before them. A key is short and file data is not, so the length of
+# the unbroken run around the span decides. Its account numbers were order, run and record
+# ids: none of about 200 sampled was a real account number, and 3 were phone numbers. The
+# rules still flag cards, IBANs, keyed bank accounts and keyed secrets, so these drops
+# touch the model only.
+# One unbroken run, or lines of 60 and more as base64 and PEM tools wrap them. The line
+# breaks are real or escaped, because a hook payload is JSON.
+FILE_DATA = re.compile(
+    r"[A-Za-z0-9+/]{200,}={0,2}"
+    r"|(?:[A-Za-z0-9+/]{60,}(?:\r?\n|(?:\\r)?\\n)){2,}[A-Za-z0-9+/]*={0,2}"
 )
+HEX = re.compile(r"[0-9a-fA-F]+")
 KEY_BEFORE = re.compile(
     r"(pass(word|wd)?|pwd|secret|token|api[_-]?key|(?<![a-z])key|auth\w*|bearer|credential"
     r"|private[_-]?key|clé( api)?|passwort|contraseña|金鑰|密鑰|密钥|密碼|密码|令牌|トークン|パスワード)"
@@ -454,16 +458,24 @@ def load_forward(folder: Path, graph: str) -> OnnxForward | NeuralEngineForward:
     return OnnxForward(folder / graph)
 
 
-def _bare_secret(value: str, before: str) -> bool:
-    """Letters and digits only, no provider prefix, not a hex run, nothing key-like before."""
-    return (
-        BARE_SECRET.fullmatch(value) is not None
-        and any(ch.isdigit() for ch in value)
-        and any(ch.isalpha() for ch in value)
-        and HEX.fullmatch(value) is None
-        and PROVIDER_PREFIX.match(value) is None
-        and KEY_BEFORE.search(before) is None
-    )
+def _before(text: str, start: int) -> str:
+    # Split camelCase before lowercasing, so accountNumber reads as account number.
+    return CAMEL_BREAK.sub(" ", text[max(0, start - BEFORE_CHARS) : start]).lower()
+
+
+def _file_data(text: str) -> list[tuple[int, int]]:
+    """Where the text holds file data. A long run after a key word is a long secret, such
+    as an AWS session token."""
+    return [
+        run.span()
+        for run in FILE_DATA.finditer(text)
+        if KEY_BEFORE.search(_before(text, run.start())) is None
+    ]
+
+
+def _inside(runs: list[tuple[int, int]], start: int, end: int) -> bool:
+    at = bisect_right(runs, start, key=lambda run: run[0]) - 1
+    return at >= 0 and end <= runs[at][1]
 
 
 def _phone_like(value: str, before: str) -> bool:
@@ -487,16 +499,19 @@ def _unmarked_identity(text: str, start: int, end: int) -> bool:
 
 
 def drop_model_noise(text: str, spans: list[dict]) -> list[dict]:
-    """The tagger's spans, in its own types, without its bare secrets and without its
-    account and identity numbers that nothing marks as one. An account number shaped like a
-    phone number becomes a phone."""
+    """The tagger's spans, in its own types, without the secrets inside file data and
+    without the account and identity numbers that nothing marks as one. An account number
+    shaped like a phone number becomes a phone."""
     kept = []
+    file_data = _file_data(text) if any(s["label"] == "secret" for s in spans) else []
     for span in spans:
         value = text[span["start"] : span["end"]]
-        before = text[max(0, span["start"] - BEFORE_CHARS) : span["start"]]
-        # Split camelCase before lowercasing, so accountNumber reads as account number.
-        before = CAMEL_BREAK.sub(" ", before).lower()
-        if span["label"] == "secret" and _bare_secret(value, before):
+        before = _before(text, span["start"])
+        if (
+            span["label"] == "secret"
+            and _inside(file_data, span["start"], span["end"])
+            and HEX.fullmatch(value) is None  # a list of hex keys, one on each line
+        ):
             continue
         if span["label"] in IDENTITY_TYPES and _unmarked_identity(
             text, span["start"], span["end"]

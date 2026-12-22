@@ -84,9 +84,9 @@ Three more drops apply to the tagger's own spans. They come from a review of rea
 in coding-agent sessions, where most of the tagger's secrets, account numbers and
 identity numbers were file data and generated ids:
 
-- a secret that is only letters and digits, with no provider prefix, no hex run and no key
-  word such as `token`, `password`, `Bearer`, `client_key` or `密鑰` in the 40 characters before it
-  (an environment or a number may follow the key word, as in `API_KEY_PROD`; the rules accept the same endings)
+- a secret inside file data: an unbroken run of 200 or more letters and digits, or 2 or more
+  lines of 60 or more. A run after a key word such as `token`, `password`, `Bearer` or `密鑰` stays,
+  because an AWS session token is that long. A short value stays with or without a key word.
 - an account number with no account word such as `account`, `acct_no`, `routing`, `bank`, `Kontonummer` or `帳號`
   before it. A key name counts: `bank_account` and `accountNumber` hold one. One shaped
   like a phone number, or with a phone word before it, becomes a phone.
