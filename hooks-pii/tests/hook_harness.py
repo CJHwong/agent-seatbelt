@@ -13,6 +13,7 @@ import functools
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -83,6 +84,42 @@ def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
+
+
+def started_servers(port: int) -> list[int]:
+    """The processes that listen on this port and were started with `--port` for it.
+
+    The port number alone is not enough. free_port is racy, and lsof also lists an
+    outgoing connection that uses the number, so another program can match.
+    """
+    listing = subprocess.run(
+        ["lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return [
+        int(pid)
+        for pid in listing.stdout.split()
+        if f" --port {port} " in f"{command_line(pid)} "
+    ]
+
+
+def command_line(pid: str) -> str:
+    listing = subprocess.run(
+        ["ps", "-ww", "-o", "command=", "-p", pid],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return listing.stdout.strip()
+
+
+def stop_started_servers(port: int) -> None:
+    """Stop the server a hook or the installer left running, and nothing else."""
+    for pid in started_servers(port):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
 
 
 class FakePiiHandler(BaseHTTPRequestHandler):
