@@ -12,6 +12,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -127,70 +128,63 @@ class ModelNoiseTests(unittest.TestCase):
         spans = tagger.drop_model_noise(text, [model_span(text, value, label)])
         return [(text[s["start"] : s["end"]], s["label"]) for s in spans]
 
-    def test_a_secret_after_a_key_name_or_another_language_is_kept(self) -> None:
+    def test_a_short_bare_secret_is_kept_with_or_without_a_key_word(self) -> None:
+        value = "aB3dE5fG7hJ9kL1m"
         for text in (
-            "client_key: aB3dE5fG7hJ9kL1m",
-            '{"signing_key": "aB3dE5fG7hJ9kL1m"}',
-            "金鑰：aB3dE5fG7hJ9kL1m",
-            "密钥: aB3dE5fG7hJ9kL1m",
-            "密碼：aB3dE5fG7hJ9kL1m",
-            "令牌 aB3dE5fG7hJ9kL1m",
-            "トークン: aB3dE5fG7hJ9kL1m",
-            "パスワード: aB3dE5fG7hJ9kL1m",
-            "clé API : aB3dE5fG7hJ9kL1m",
-            "Passwort: aB3dE5fG7hJ9kL1m",
-            "contraseña: aB3dE5fG7hJ9kL1m",
+            f"client_key: {value}",
+            f"密碼：{value}",
+            f"ES_API_KEY_PROD={value}",
+            f"use {value} until Friday",
+            f"這是新的金鑰，先用這組測試：{value}，下週再換掉。",
+            value,
         ):
             self.assertEqual(
-                self.kept(text, "aB3dE5fG7hJ9kL1m", "secret"),
-                [("aB3dE5fG7hJ9kL1m", "secret")],
-                text,
+                self.kept(text, value, "secret"), [(value, "secret")], text
             )
 
-    def test_an_environment_suffix_after_the_key_word_keeps_the_secret(self) -> None:
-        for name in ("ES_API_KEY_PROD", "signing_key_stage", "auth-dev", "PWD_2"):
-            self.assertEqual(
-                self.kept(f"{name}=aB3dE5fG7hJ9kL1m", "aB3dE5fG7hJ9kL1m", "secret"),
-                [("aB3dE5fG7hJ9kL1m", "secret")],
-                name,
-            )
-        self.assertEqual(
-            self.kept("token_count=aB3dE5fG7hJ9kL1m", "aB3dE5fG7hJ9kL1m", "secret"), []
-        )
-
-    def test_key_inside_a_longer_word_is_not_a_key_word(self) -> None:
-        self.assertEqual(
-            self.kept("monkey: aB3dE5fG7hJ9kL1m", "aB3dE5fG7hJ9kL1m", "secret"), []
-        )
-
-    def test_a_bare_letters_and_digits_secret_is_dropped(self) -> None:
-        # base64 file data and generated ids, with nothing key-like before them
-        self.assertEqual(
-            self.kept(
-                "data: Zm9vYmFyMTIzNDU2Nzg5MA==", "Zm9vYmFyMTIzNDU2Nzg5MA==", "secret"
-            ),
-            [],
-        )
-        self.assertEqual(
-            self.kept('"id": "aB3dE5fG7hJ9kL1m"', "aB3dE5fG7hJ9kL1m", "secret"), []
-        )
-
-    def test_a_secret_after_a_key_word_is_kept(self) -> None:
+    def test_a_piece_of_file_data_is_dropped(self) -> None:
+        piece = "iVBORw0KGgoAAAANSUhEUgAA"
+        unbroken = "Qk1Z" * 40 + piece + "x9Tz" * 40
+        wrapped = "\n".join(["Qk1Z" * 19, piece + "x9Tz" * 13, "Rm9v" * 19, "Zg=="])
         for text in (
-            'api_key = "aB3dE5fG7hJ9kL1m"',
-            "Authorization: Bearer aB3dE5fG7hJ9kL1m",
-            "pwd=aB3dE5fG7hJ9kL1m",
+            unbroken,
+            f'{{"base64": "{unbroken}"}}',
+            f"data:image/png;base64,{unbroken}==",
+            wrapped,
+            wrapped.replace("\n", "\\n"),
+            wrapped.replace("\n", "\r\n"),
+        ):
+            self.assertEqual(self.kept(text, piece, "secret"), [], text[:40])
+
+    def test_a_long_secret_after_a_key_word_is_kept(self) -> None:
+        # An AWS session token is hundreds of characters with no break.
+        value = "FwoGZXIvYXdzE" + "aB3dE5fG" * 40
+        for text in (
+            f"AWS_SESSION_TOKEN={value}",
+            f'"SessionToken": "{value}"',
+            f"Authorization: Bearer {value}",
         ):
             self.assertEqual(
-                self.kept(text, "aB3dE5fG7hJ9kL1m", "secret"),
-                [("aB3dE5fG7hJ9kL1m", "secret")],
+                self.kept(text, value, "secret"), [(value, "secret")], text[:40]
             )
 
-    def test_a_provider_key_is_kept_without_a_key_word(self) -> None:
-        key = "AKIA" + "Q3EGRZ7MXN2PLW4T"
+    def test_a_list_of_hex_keys_is_not_file_data(self) -> None:
+        lines = [
+            digit * 4 + "0123456789abcdef" * 3 + "0123456789ab" for digit in "abcd"
+        ]
         self.assertEqual(
-            self.kept(f"pushed with {key}", key, "secret"), [(key, "secret")]
+            self.kept("\n".join(lines), lines[1], "secret"), [(lines[1], "secret")]
         )
+
+    def test_many_runs_of_file_data_are_scanned_once(self) -> None:
+        text = "Qk1Zx9Tz" * 250_000
+        spans = [
+            {"start": at, "end": at + 24, "label": "secret"}
+            for at in range(0, len(text) - 24, 1000)
+        ]
+        started = time.monotonic()
+        self.assertEqual(tagger.drop_model_noise(text, spans), [])
+        self.assertLess(time.monotonic() - started, 1.0)
 
     def test_other_secret_shapes_are_kept(self) -> None:
         for value in (
@@ -352,8 +346,9 @@ class ModelNoiseTests(unittest.TestCase):
         model = object.__new__(tagger.TaggerModel)
         model.tag = MagicMock(return_value=[])
         model.persons, model.places, model.thresholds = set(), set(), {}
-        text = "data Zm9vYmFyMTIzNDU2Nzg5MA== and 4111 1111 1111 1111"
-        noise = model_span(text, "Zm9vYmFyMTIzNDU2Nzg5MA==", "secret")
+        blob = "Qk1Zx9Tz" * 40
+        text = f"data {blob} and 4111 1111 1111 1111"
+        noise = model_span(text, blob, "secret")
         card = model_span(text, "4111 1111 1111 1111", "account_number")
         with (
             patch.object(tagger, "apply_chain", return_value=[noise]),
