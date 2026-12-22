@@ -64,7 +64,7 @@ if [ -n "$PORT" ]; then
     SERVER_LOCK="${TMPDIR:-/tmp}/pii-server.${EUID}.${PORT}.starting"
 else
     ENDPOINT="http://localhost"
-    SOCKET="${TMPDIR:-/tmp}/agent-seatbelt-${EUID}/pii.sock"
+    SOCKET="${PII_SOCKET:-/tmp/agent-seatbelt-${EUID}/pii.sock}"
     SOCKET_DIR="${SOCKET%/*}"
     SERVER_LABEL="$SOCKET"
     SERVER_ARGS=(--socket "$SOCKET")
@@ -118,7 +118,7 @@ Usage: install.sh [-y] [--prompt-only] [--no-codex] [--no-pilot]
   --no-codex      ignore Codex even if ~/.codex exists
   --no-pilot      skip the model warm-up run
 
-Environment: PII_SERVER_MODE, PII_ACTION_MODE, PII_LEVEL, PII_PORT,
+Environment: PII_SERVER_MODE, PII_ACTION_MODE, PII_LEVEL, PII_PORT, PII_SOCKET,
 PII_SERVER_LOG, PII_SKIP_EVENT_PATH, HOOKS_PII_BASE_URL, HOOKS_PII_NATIVE_BASE_URL.
 
 Full notes: https://github.com/CJHwong/agent-seatbelt/blob/main/hooks-pii/README.md
@@ -250,7 +250,7 @@ install_native
 # also proves the build hands off to check.sh: an unknown server mode is a call the
 # build gives to the script, and only the script answers "PII scanner skipped". A
 # release older than these files looks for a script under another name, and fails here.
-# The socket capability check also rejects the older client that defaults to TCP.
+# The transport check also rejects an older client, which looks for the server elsewhere.
 HOOK_COMMAND="$CHECK_DEST"
 install_client() {
     local platform
@@ -261,7 +261,7 @@ install_client() {
     fi
     if curl -fsSL "$NATIVE_BASE/pii-hook-$platform" -o "$CLIENT_DEST.part" &&
         chmod +x "$CLIENT_DEST.part" &&
-        [ "$("$CLIENT_DEST.part" --transport-version </dev/null 2>/dev/null)" = "unix-v1" ] &&
+        [ "$("$CLIENT_DEST.part" --transport-version </dev/null 2>/dev/null)" = "unix-v2" ] &&
         PII_SERVER_MODE=handoff-probe PII_SKIP_EVENT_PATH=/dev/null "$CLIENT_DEST.part" --mode prompt </dev/null 2>/dev/null |
         grep -q "PII scanner skipped"; then
         mv "$CLIENT_DEST.part" "$CLIENT_DEST"
@@ -497,9 +497,14 @@ server_pids() {
     if [ -n "$PORT" ]; then
         pgrep -f "$SERVER_PATTERN" || true
     else
-        ps -axww -o uid=,pid=,command= | awk -v uid="$EUID" -v suffix="--socket $SOCKET" '
+        # v1.2.0 kept its socket under TMPDIR, so each temp folder could hold a server.
+        # An install on the default path finds those too.
+        local anywhere=""
+        [ -n "${PII_SOCKET:-}" ] || anywhere="/agent-seatbelt-$EUID/pii.sock"
+        ps -axww -o uid=,pid=,command= | awk -v uid="$EUID" -v suffix="--socket $SOCKET" -v anywhere="$anywhere" '
+            function ends(tail) { return substr($0, length($0) - length(tail) + 1) == tail }
             $1 == uid && $0 ~ /pii([-_]|\/)server[.]py / &&
-                substr($0, length($0) - length(suffix) + 1) == suffix { print $2 }'
+                (ends(suffix) || (anywhere != "" && ends(anywhere))) { print $2 }'
     fi
 }
 # Whether any of these pids still runs the server. pgrep, unlike kill -0, does not

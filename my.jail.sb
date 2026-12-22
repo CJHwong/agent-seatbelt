@@ -28,7 +28,7 @@
 (allow network-outbound (remote ip "localhost:*"))
 (allow network-outbound
   (remote unix-socket
-    (regex (string-append "^" (regex-quote (param "_TMPDIR")) "/agent-seatbelt-[0-9]+/pii[.]sock$"))))
+    (regex "^/private/tmp/agent-seatbelt-[0-9]+/pii[.]sock$")))
 
 ;; -- Keychain: denied (the broker holds credentials) --
 (deny file-read* (subpath (string-append (param "_HOME") "/Library/Keychains")))
