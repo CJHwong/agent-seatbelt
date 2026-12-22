@@ -1036,7 +1036,7 @@ class CjkNumberTests(unittest.TestCase):
     def test_a_date_a_name_or_an_unmarked_id_is_not(self) -> None:
         for text in (
             "帳號: 2026-12-22 建立",
-            "帳號: hoss1234",
+            "帳號: demo1234",
             "訂單 B134567892 已出貨",
             "身分證\nB134567892",
         ):
