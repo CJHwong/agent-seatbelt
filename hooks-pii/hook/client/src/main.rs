@@ -148,12 +148,15 @@ fn exchange_stream<S: Read + Write>(
     set_read_timeout: impl Fn(&S, Option<Duration>) -> io::Result<()>,
 ) -> Option<Vec<u8>> {
     let deadline = Instant::now() + REQUEST_TIMEOUT;
+    set_read_timeout(&stream, Some(REQUEST_TIMEOUT)).ok()?;
     stream.write_all(request).ok()?;
     let mut response = Vec::new();
     let mut chunk = [0u8; 16384];
     loop {
         let remaining = deadline.checked_duration_since(Instant::now())?;
-        set_read_timeout(&stream, Some(remaining)).ok()?;
+        // macOS refuses a new timeout once the server has closed its end, with the
+        // answer still to read. The timeout set before then stays in force.
+        let _ = set_read_timeout(&stream, Some(remaining));
         match stream.read(&mut chunk).ok()? {
             0 => return Some(response),
             read => response.extend_from_slice(&chunk[..read]),

@@ -1126,6 +1126,46 @@ class UnixSocketTests(HookRunner):
 
         self.assertEqual(json.loads(result.stdout).get("decision"), "block")
 
+    @unittest.skipUnless(HOOK_CLIENT, "needs the built client in PII_TEST_HOOK_CLIENT")
+    def test_the_client_keeps_an_answer_from_a_server_that_closes_at_once(self) -> None:
+        """macOS refuses a new read timeout once the server has closed its end. The
+        client then dropped a whole answer, and check.sh scanned the input again."""
+        self.socket.parent.mkdir(mode=0o700)
+        client = self.socket.parent.parent / "alone" / "hook"
+        client.parent.mkdir()
+        client.write_bytes(Path(HOOK_CLIENT).read_bytes())
+        client.chmod(0o755)
+        payload = b'{"prompt": "send this secret"}'
+
+        def answer_and_close(listener: socket.socket) -> None:
+            connection, _ = listener.accept()
+            with connection:
+                request = b""
+                while not request.endswith(payload):
+                    request += connection.recv(65536)
+                connection.sendall(
+                    b'HTTP/1.0 200 OK\r\n\r\n{"decision": "block"}\x1e\x1e'
+                )
+
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(self.socket))
+            self.socket.chmod(0o600)
+            listener.listen()
+            listener.settimeout(30)
+            server = threading.Thread(target=answer_and_close, args=(listener,))
+            server.start()
+            result = subprocess.run(
+                [str(client), "--mode", "prompt"],
+                input=payload,
+                env={**os.environ, **self.environment, "PII_SERVER_MODE": "rules"},
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            server.join()
+
+        self.assertEqual(json.loads(result.stdout).get("decision"), "block")
+
     def test_every_part_names_the_same_default_socket(self) -> None:
         """The path must not follow TMPDIR: a session with its own would start its own
         server. A test cannot use the real path, because the user's server is there."""
