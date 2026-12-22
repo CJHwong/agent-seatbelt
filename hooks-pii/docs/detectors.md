@@ -112,6 +112,9 @@ The rules find an account number after its word in Chinese, Japanese or Korean, 
 `匯款帳號:007-123-456789`, and a Taiwanese identity number on the same line as `身分證`.
 They read a key inside escaped JSON, such as `\"token\": \"...\"`. A text that is one 32-character
 hex value and nothing else is a secret, because `openssl rand -hex 16` prints a key that way.
+So is a value of letters and digits right after the word `password`, as in `password k3yhole77`.
+A number in hyphenated groups after a currency code, such as `HKD:012-345-67890123`, is an
+account number.
 
 A tagger folder may also hold `judge.int8.onnx`, a second small model. It reads the text around
 a secret that only the tagger found, and drops the finding when a secret is unlikely there. It

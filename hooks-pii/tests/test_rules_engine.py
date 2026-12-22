@@ -1035,6 +1035,41 @@ class EscapedJsonTests(unittest.TestCase):
                 self.assertEqual(self.secrets(text), [])
 
 
+class ReplayMissTests(unittest.TestCase):
+    """Two forms that a replay of real sessions showed the tagger misses."""
+
+    def found(self, text: str, label: str) -> list[str]:
+        spans = engine.deterministic_spans(text)
+        return [str(s["text"]) for s in spans if s["label"] == label]
+
+    def test_a_bank_account_after_its_currency_is_found(self) -> None:
+        for number in ("012-345-67890123", "012-345678-901", "012-345-6-7890123"):
+            with self.subTest(number=number):
+                text = f"NCB HKD:{number} | 10120 HK BANK"
+                self.assertEqual(self.found(text, "account_number"), [number])
+
+    def test_dates_and_amounts_after_a_currency_are_not(self) -> None:
+        for text in ("USD: 2026-12-22", "HKD: 1,234,567,890", "USD: 10-20-30"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text, "account_number"), [])
+
+    def test_a_password_in_a_sentence_is_found(self) -> None:
+        for quote in ("", "`", '"'):
+            text = f"user admin, password {quote}kryhole77{quote} (sandbox)"
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text, "secret"), ["kryhole77"])
+
+    def test_words_after_password_are_not(self) -> None:
+        for text in (
+            "the password protected file",
+            "a password manager2/vault path",
+            "set password reset_token(1)",
+            "password 12345678 is digits only",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text, "secret"), [])
+
+
 class LoneHexKeyTests(unittest.TestCase):
     def test_only_a_text_that_is_nothing_else_is_a_key(self) -> None:
         key = "4f9ac81e07bd23564f9ac81e07bd2356"
