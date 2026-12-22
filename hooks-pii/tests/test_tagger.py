@@ -147,6 +147,17 @@ class ModelNoiseTests(unittest.TestCase):
                 text,
             )
 
+    def test_an_environment_suffix_after_the_key_word_keeps_the_secret(self) -> None:
+        for name in ("ES_API_KEY_PROD", "signing_key_stage", "auth-dev", "PWD_2"):
+            self.assertEqual(
+                self.kept(f"{name}=aB3dE5fG7hJ9kL1m", "aB3dE5fG7hJ9kL1m", "secret"),
+                [("aB3dE5fG7hJ9kL1m", "secret")],
+                name,
+            )
+        self.assertEqual(
+            self.kept("token_count=aB3dE5fG7hJ9kL1m", "aB3dE5fG7hJ9kL1m", "secret"), []
+        )
+
     def test_key_inside_a_longer_word_is_not_a_key_word(self) -> None:
         self.assertEqual(
             self.kept("monkey: aB3dE5fG7hJ9kL1m", "aB3dE5fG7hJ9kL1m", "secret"), []

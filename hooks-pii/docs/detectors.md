@@ -86,6 +86,7 @@ file data and generated ids:
 
 - a secret that is only letters and digits, with no provider prefix, no hex run and no key
   word such as `token`, `password`, `Bearer`, `client_key` or `密鑰` in the 40 characters before it
+  (an environment or a number may follow the key word, as in `API_KEY_PROD`; the rules accept the same endings)
 - an account number with no account word such as `account`, `acct_no`, `routing`, `bank`, `Kontonummer` or `帳號`
   before it. A key name counts: `bank_account` and `accountNumber` hold one. One shaped
   like a phone number, or with a phone word before it, becomes a phone.
