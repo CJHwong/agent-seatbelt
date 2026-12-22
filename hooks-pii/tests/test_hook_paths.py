@@ -928,7 +928,7 @@ class ColdStartChecksTests(AutostartHarness):
         return self.detector_port
 
     def test_each_mode_reads_its_field_before_the_start(self) -> None:
-        cases = [
+        cases: list[tuple[str, dict[str, object], str]] = [
             (
                 "claude-pretool",
                 {"tool_input": {"command": "send this secret"}},
@@ -955,7 +955,7 @@ class ColdStartChecksTests(AutostartHarness):
                 )
 
     def test_nothing_to_scan_starts_no_server(self) -> None:
-        cases = [
+        cases: list[tuple[str, dict[str, object], str]] = [
             ("an empty prompt", {"prompt": ""}, "standard"),
             ("PII_LEVEL=off", {"prompt": "send this secret"}, "off"),
             ("the bypass prefix", {"prompt": "pii:off send this secret"}, "standard"),
@@ -1385,7 +1385,9 @@ class ClosedConnectionTests(AutostartHarness):
                     return
                 request += chunk
             head, _, body = request.partition(b"\r\n\r\n")
-            length = int(re.search(rb"Content-Length: (\d+)", head)[1])
+            length_header = re.search(rb"Content-Length: (\d+)", head)
+            assert length_header is not None
+            length = int(length_header[1])
             while len(body) < length:
                 chunk = connection.recv(65536)
                 if not chunk:
@@ -1629,7 +1631,7 @@ class BlockShapeTests(HookHarness):
     def test_the_other_events_still_block_with_a_top_level_decision(self) -> None:
         for mode in ("prompt", "claude-posttool", "codex-posttool"):
             with self.subTest(mode=mode):
-                payload = (
+                payload: dict[str, object] = (
                     {"prompt": "x"}
                     if mode == "prompt"
                     else {"tool_response": {"stdout": "x"}}

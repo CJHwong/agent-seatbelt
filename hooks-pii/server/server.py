@@ -20,7 +20,7 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -99,7 +99,7 @@ class ScanQueue:
             return self.active > 0 or self.waiting > 0
 
     @contextmanager
-    def hold(self) -> Iterator[None]:
+    def hold(self) -> Generator[None]:
         """Hold the scan slot, or raise HookError(503) when the queue is full."""
         with self.free:
             if self.active > 0:
@@ -250,6 +250,8 @@ def load_selected_model(mode: str) -> object:
         # The checkpoint backend, kept for a host that already has redact.pt.
         from detectors.redact_torch import (
             RedactModel,
+        )
+        from detectors.redact_torch import (
             ensure_assets as ensure_torch_assets,
         )
 
@@ -257,7 +259,8 @@ def load_selected_model(mode: str) -> object:
         return RedactModel(ensure_torch_assets(), requested_device)
 
     # The default. Downloads its own assets, so a fresh install can provision it.
-    from detectors.redact import LitertRedactModel, ensure_assets as ensure_graph_assets
+    from detectors.redact import LitertRedactModel
+    from detectors.redact import ensure_assets as ensure_graph_assets
 
     return LitertRedactModel(ensure_graph_assets())
 

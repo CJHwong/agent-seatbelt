@@ -22,13 +22,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
-import numpy as np  # ty: ignore[unresolved-import]
-from tokenizers import (  # ty: ignore[unresolved-import]
-    Tokenizer,
-    models,
-    pre_tokenizers,
-)
-
+import numpy as np  # ty: ignore[import-not-found]
 from detectors import privacy_filter
 from detectors.privacy_filter import (
     NEG_INF,
@@ -42,7 +36,11 @@ from detectors.privacy_filter import (
     labels_to_spans,
     viterbi_decode,
 )
-
+from tokenizers import (  # ty: ignore[import-not-found]
+    Tokenizer,
+    models,
+    pre_tokenizers,
+)
 
 MODULE_PATH = (
     Path(__file__).resolve().parents[1] / "server" / "detectors" / "privacy_filter.py"

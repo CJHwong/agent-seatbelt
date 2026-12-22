@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
@@ -309,7 +310,7 @@ class AnswerTests(unittest.TestCase):
         self.assertIn("in tool output", stdout)
 
     def test_failures_come_back_as_statuses(self) -> None:
-        cases = [
+        cases: list[tuple[dict[str, Any], bytes, list, int]] = [
             (dict(server_mode="redact"), b'{"prompt": "x"}', [KEY_SPAN], 409),
             ({}, b"not json", [KEY_SPAN], 422),
             ({}, b'{"prompt": "x"}', [1, 2], 502),
