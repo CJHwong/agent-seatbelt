@@ -186,8 +186,9 @@ ENVIRONMENT_SUFFIX = (
     r"(?:[_-](?:prod(?:uction)?|stag(?:e|ing)|dev|test|sit|uat|qa|\d{1,2})){0,2}"
 )
 CONTEXT_VALUE = (
-    ENVIRONMENT_SUFFIX + r"(?![a-z0-9_])\s*[\"']?\s*(?:is|=|:)\s*"
-    r"(?P<quote>[\"'`]?)(?P<value>"
+    # JSON inside a JSON string escapes its quotes: \"token\": \"...\".
+    ENVIRONMENT_SUFFIX + r"(?![a-z0-9_])\s*(?:\\{0,3}[\"'])?\s*(?:is|=|:)\s*"
+    r"(?P<quote>(?:\\{0,3}[\"'`])?)(?P<value>"
     r"[a-z0-9][a-z0-9._~+/=:@$!%*&?{}-]{7,}"
     r")(?(quote)(?P=quote))"
 )
