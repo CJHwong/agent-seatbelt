@@ -80,8 +80,7 @@ JOIN_TOUCHING = {"secret"}
 # Real secrets sat after a key word or carried a provider prefix. Its account numbers were
 # order, run and record ids: none of about 200 sampled was a real account number, and 3
 # were phone numbers. The rules still flag cards, IBANs, keyed bank accounts and keyed
-# secrets, so these drops touch the model only. They run on the tagger's own types, so an
-# identity number (national_id, passport, licence, plate) is never dropped.
+# secrets, so these drops touch the model only.
 BARE_SECRET = re.compile(r"[A-Za-z0-9+/=]+")
 HEX = re.compile(r"[0-9a-fA-F]+")
 PROVIDER_PREFIX = re.compile(
@@ -104,6 +103,47 @@ ACCOUNT_WORD = re.compile(
 CAMEL_BREAK = re.compile(r"(?<=[a-z])(?=[A-Z])")
 PHONE_WORD = re.compile(r"(?<![a-z])(phone|tel|mobile|cell|fax|whatsapp)|電話|手機")
 BEFORE_CHARS = 40
+# The tagger's identity numbers, checked against 776 distinct ones from real sessions:
+# they were review, run and chat ids, and none of about 180 read was a personal number. No
+# rule finds an identity number, so one stays on weak evidence: a national form, or an
+# identity word anywhere near it. The form has no checksum, so a mistyped number still warns.
+IDENTITY_TYPES = {
+    "national_id",
+    "passport",
+    "driver_license",
+    "nhi_card",
+    "household_no",
+    "military_id",
+    "medical_license",
+    "license_plate",
+    "company_id",
+}
+# In order: Taiwan, China, United States, United Kingdom.
+IDENTITY_FORM = re.compile(
+    r"[A-Z][1289]\d{8}"
+    r"|[1-9]\d{5}(19|20)\d\d(0[1-9]|1[0-2])([0-2]\d|3[01])\d{3}[\dXx]"
+    r"|(?!000|666|9)\d{3}-(?!00)\d\d-(?!0000)\d{4}"
+    r"|[A-Z]{2} ?\d\d ?\d\d ?\d\d ?[A-D]"
+)
+IDENTITY_WORD = re.compile(
+    r"(?<![a-z])(ssn|sin|nin|nric|tin|ein|vat|dni|nif|cpf|nhs|pps|bsn|dl|vin|targa)(?![a-z])"
+    r"|(?<![a-z])(id|ni|tax|insurance|company) (card|number|no|id|reg)(?![a-z])"
+    r"|passport|social (security|insurance)|national (id|insurance|number)"
+    r"|(identity|identification) (card|number|no)|citizen|resident (id|card|number|permit)"
+    r"|household|military|medical|health (card|insurance)|tax ?(payer|file)|registration"
+    r"|(driver|driving)\W{0,3}s?\W{0,2}licen[cs]e|licen[cs]e (no|number|plate)"
+    r"|(?<![a-z])plate|vehicle|chassis"
+    r"|pasaporte|passeport|passaport[oe]|paspoort|reisepass|pass?nummer|passnr"
+    r"|rijbewijs|f(ü|ue)hrerschein|k(ö|o)rkort|permis de conduire|licencia de conducir"
+    r"|patente|carta de condu|personnummer|ausweis|codice fiscale|carte d.identit"
+    r"|num(é|e)ro de s(é|e)curit|kennzeichen|kenteken|matr(í|i)cula|immatriculation"
+    r"|身[分份][證证]|居留證|[護护]照|[駕驾]照|駕駛執照|驾驶证|[車车][牌號号]|[車车][輛辆]號|[號号]牌|牌照"
+    r"|健保|社保|社会保障|統編|[統统]一[編编][號号]|信用代[碼码]|[稅税][號号]"
+    r"|[戶户]\s*[號号]|戶籍|[軍军][人籍字]|兵籍|醫師|醫事|執照|[證证][件號号]"
+)
+WORD_BREAK = re.compile(r"[_-]")
+IDENTITY_BEFORE_CHARS = 120
+IDENTITY_AFTER_CHARS = 80
 # Eighteen tagger types onto the hook's labels. Every identity number is an
 # account_number, as the Redact map does with passports and tax IDs.
 LABEL_MAP = {
@@ -435,11 +475,21 @@ def _phone_like(value: str, before: str) -> bool:
     return PHONE_FORMAT.fullmatch(value) is not None and 9 <= digits <= 15
 
 
+def _unmarked_identity(text: str, start: int, end: int) -> bool:
+    """An identity number in no national form, with no identity word on either side."""
+    if IDENTITY_FORM.fullmatch(text[start:end]):
+        return False
+    before = text[max(0, start - IDENTITY_BEFORE_CHARS) : start]
+    after = text[end : end + IDENTITY_AFTER_CHARS]
+    # driver_license_no and driverLicenseNumber both read as separate words.
+    nearby = WORD_BREAK.sub(" ", CAMEL_BREAK.sub(" ", f"{before}\n{after}")).lower()
+    return IDENTITY_WORD.search(nearby) is None
+
+
 def drop_model_noise(text: str, spans: list[dict]) -> list[dict]:
-    """The tagger's spans, in its own types, without its bare secrets and its account
-    numbers that nothing marks as one. An account number shaped like a phone number becomes
-    a phone. The identity types (national_id, passport, driver_license and the rest) pass:
-    no rule finds them, and the warnings held too few to judge them."""
+    """The tagger's spans, in its own types, without its bare secrets and without its
+    account and identity numbers that nothing marks as one. An account number shaped like a
+    phone number becomes a phone."""
     kept = []
     for span in spans:
         value = text[span["start"] : span["end"]]
@@ -447,6 +497,10 @@ def drop_model_noise(text: str, spans: list[dict]) -> list[dict]:
         # Split camelCase before lowercasing, so accountNumber reads as account number.
         before = CAMEL_BREAK.sub(" ", before).lower()
         if span["label"] == "secret" and _bare_secret(value, before):
+            continue
+        if span["label"] in IDENTITY_TYPES and _unmarked_identity(
+            text, span["start"], span["end"]
+        ):
             continue
         if span["label"] == "account_number" and ACCOUNT_WORD.search(before) is None:
             if not _phone_like(value, before):

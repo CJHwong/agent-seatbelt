@@ -80,9 +80,9 @@ After the tagger, rules drop what it flags by form but the policy excludes:
 - public figures and places, from Wikidata lists
 - names next to a public-office title
 
-Two more drops apply to the tagger's own spans. They come from a review of real warnings
-in coding-agent sessions, where most of the tagger's secrets and account numbers were
-file data and generated ids:
+Three more drops apply to the tagger's own spans. They come from a review of real warnings
+in coding-agent sessions, where most of the tagger's secrets, account numbers and
+identity numbers were file data and generated ids:
 
 - a secret that is only letters and digits, with no provider prefix, no hex run and no key
   word such as `token`, `password`, `Bearer`, `client_key` or `密鑰` in the 40 characters before it
@@ -91,7 +91,11 @@ file data and generated ids:
   before it. A key name counts: `bank_account` and `accountNumber` hold one. One shaped
   like a phone number, or with a phone word before it, becomes a phone.
 
-Identity numbers (national ID, passport, licence, plate) are not dropped. The rules still
+- an identity number (national ID, passport, licence, plate and the like) with no identity word such as
+  `passport`, `ssn`, `driver_license`, `plate` or `身分證` in the 120 characters before it or the 80 after it.
+  A Taiwan, China, United States or United Kingdom ID form stays without a word.
+
+So an identity number in another form, far from any word that names it, gives no warning. The rules still
 flag cards, IBANs, keyed bank accounts and keyed secrets.
 
 Rules also add a handle found in an `author=`, `reviewer:` or `github:` field. Only the
