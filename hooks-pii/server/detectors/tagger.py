@@ -40,6 +40,7 @@ import numpy as np  # ty: ignore[unresolved-import]
 import onnxruntime  # ty: ignore[unresolved-import]
 from tokenizers import Tokenizer  # ty: ignore[unresolved-import]
 
+from detectors.secret_judge import load_judge
 from rules.engine import ENVIRONMENT_SUFFIX, deterministic_spans, merge_spans
 from rules.tagger_rules import apply_chain
 
@@ -548,6 +549,7 @@ class TaggerModel:
         self.outside = self.labels.index("O")
         self.persons = read_names(folder / "persons.txt.gz")
         self.places = read_names(folder / "places.txt.gz")
+        self.judge = load_judge(folder, self.tokenizer)
 
     def predict(self, text: str) -> list[dict[str, object]]:
         if not text:
@@ -567,6 +569,8 @@ class TaggerModel:
         rule_spans = [
             span for span in deterministic_spans(text) if span["label"] in RULE_LABELS
         ]
+        if self.judge is not None:
+            model_spans = self.judge.drop_harmless(text, model_spans, rule_spans)
         return merge_spans(text, rule_spans + model_spans)
 
     def rules_only(self, text: str) -> list[dict[str, object]]:

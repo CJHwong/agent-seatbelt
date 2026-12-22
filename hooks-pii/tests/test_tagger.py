@@ -346,6 +346,7 @@ class ModelNoiseTests(unittest.TestCase):
         model = object.__new__(tagger.TaggerModel)
         model.tag = MagicMock(return_value=[])
         model.persons, model.places, model.thresholds = set(), set(), {}
+        model.judge = None
         blob = "Qk1Zx9Tz" * 40
         text = f"data {blob} and 4111 1111 1111 1111"
         noise = model_span(text, blob, "secret")
@@ -359,6 +360,29 @@ class ModelNoiseTests(unittest.TestCase):
             [(s["start"], s["label"]) for s in spans],
             [(card["start"], "account_number")],
         )
+
+
+class PredictJudgeTests(unittest.TestCase):
+    def test_the_judge_sees_model_findings_and_the_rules_findings_beside_them(
+        self,
+    ) -> None:
+        model = object.__new__(tagger.TaggerModel)
+        model.tag = MagicMock(return_value=[])
+        model.persons, model.places, model.thresholds = set(), set(), {}
+        model.judge = MagicMock()
+        model.judge.drop_harmless.return_value = []
+        text = "request id abcdefgh and 4111 1111 1111 1111"
+        found = model_span(text, "abcdefgh", "secret")
+        card = model_span(text, "4111 1111 1111 1111", "account_number")
+        with (
+            patch.object(tagger, "apply_chain", return_value=[found]),
+            patch.object(tagger, "deterministic_spans", return_value=[card]),
+        ):
+            spans = model.predict(text)
+        _, judged, beside = model.judge.drop_harmless.call_args.args
+        self.assertEqual([s["start"] for s in judged], [found["start"]])
+        self.assertEqual(beside, [card])
+        self.assertEqual([s["start"] for s in spans], [card["start"]])
 
 
 class AssetDirTests(unittest.TestCase):
