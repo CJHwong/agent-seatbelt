@@ -110,6 +110,14 @@ digits inside a hash are not a card. A value in doubt still warns.
 
 The rules find an account number after its word in Chinese, Japanese or Korean, such as
 `匯款帳號:007-123-456789`, and a Taiwanese identity number on the same line as `身分證`.
+They read a key inside escaped JSON, such as `\"token\": \"...\"`. A text that is one 32-character
+hex value and nothing else is a secret, because `openssl rand -hex 16` prints a key that way.
+
+A tagger folder may also hold `judge.int8.onnx`, a second small model. It reads the text around
+a secret that only the tagger found, and drops the finding when a secret is unlikely there. It
+never adds a finding and never judges one that a rule made. Every doubt keeps the finding: an
+error, a value past its window, and every finding after the first 32 of a text. Release 2026.10
+holds no judge, so nothing changes with it.
 
 Rules also add a handle found in an `author=`, `reviewer:` or `github:` field. Only the
 `secret` and `account_number` findings of the deterministic rules join the result. The

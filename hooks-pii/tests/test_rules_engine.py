@@ -1035,6 +1035,20 @@ class EscapedJsonTests(unittest.TestCase):
                 self.assertEqual(self.secrets(text), [])
 
 
+class LoneHexKeyTests(unittest.TestCase):
+    def test_only_a_text_that_is_nothing_else_is_a_key(self) -> None:
+        key = "4f9ac81e07bd23564f9ac81e07bd2356"
+        for text, count in (
+            (f"{key}\n", 1),
+            (f"{key}  notes.txt\n", 0),
+            (f"{key}\n{key}\n", 0),
+            (f"{key}00000000\n", 0),
+        ):
+            with self.subTest(text=text):
+                spans = engine.deterministic_spans(text)
+                self.assertEqual(sum(s["label"] == "secret" for s in spans), count)
+
+
 class CjkNumberTests(unittest.TestCase):
     def values(self, text: str) -> list[str]:
         spans = engine.deterministic_spans(text)

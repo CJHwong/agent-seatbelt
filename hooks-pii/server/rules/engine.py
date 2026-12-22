@@ -709,6 +709,10 @@ CODE_REFERENCE = re.compile(
     r"|(?:string|boolean|number|String|Option|Optional)\b(?=\s*[;,)}|\]<\[]|\s*$)"
 )
 
+# A text that is one 128-bit value in hex and nothing else, as `openssl rand -hex 16`
+# prints a new key. An MD5 sum looks the same, but a tool prints a file name beside it.
+LONE_HEX_KEY = re.compile(r"\s*(?P<value>[0-9a-f]{32})\s*")
+
 # What each engine answers: the matches of every pattern that matched.
 Matches = dict[re.Pattern[str], list]
 
@@ -752,6 +756,11 @@ def _scan_spans(text: str) -> list[dict[str, object]]:
             skip_placeholders=False,
         )
     _append_csv_secret_matches(text, spans)
+    lone = LONE_HEX_KEY.fullmatch(text)
+    if lone:
+        spans.append(
+            {"start": lone.start("value"), "end": lone.end("value"), "label": "secret"}
+        )
 
     _append_matches(text, found, ISO_DATE_PATTERN, "private_date", spans)
     _append_matches(text, found, MONTH_DATE_PATTERN, "private_date", spans)
