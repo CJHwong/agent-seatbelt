@@ -58,6 +58,7 @@ def client_beside_script() -> Path:
 # developer's own shell cannot change a test's result.
 HOOK_ENV_KEYS = (
     "PII_PORT",
+    "PII_SOCKET",
     "PII_SERVER_MODE",
     "PII_SERVER_SCRIPT",
     "PII_SERVER_LAUNCHER",
