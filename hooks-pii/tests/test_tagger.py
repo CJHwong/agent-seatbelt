@@ -284,14 +284,69 @@ class ModelNoiseTests(unittest.TestCase):
                 self.kept(text, "123456789012", "account_number"), [], text
             )
 
-    def test_identity_numbers_and_other_types_pass_untouched(self) -> None:
+    def test_an_identity_number_with_nothing_that_marks_it_is_dropped(self) -> None:
         for text, value, label in (
-            ("id A000000000 on file", "A000000000", "national_id"),
+            ("review 4500000001 COMMENTED", "4500000001", "national_id"),
+            ("29000000001 completed success", "29000000001", "national_id"),
+            (
+                '<message author="Sam" id="U0AB12CD3EF">',
+                "U0AB12CD3EF",
+                "driver_license",
+            ),
+            ("lines 1200-1350", "1200-1350", "license_plate"),
+            ("container ABCU1234567 sailed", "ABCU1234567", "passport"),
+        ):
+            self.assertEqual(self.kept(text, value, label), [], text)
+
+    def test_an_identity_number_near_an_identity_word_is_kept(self) -> None:
+        for text, value, label in (
             ("passport 000000000", "000000000", "passport"),
             ("plate ABC-0000", "ABC-0000", "license_plate"),
-            ("ask Wang Xiaoming", "Wang Xiaoming", "person"),
+            ("X0000000 is my passport", "X0000000", "passport"),
+            ('{"driverLicenseNumber": "D0000000"}', "D0000000", "driver_license"),
+            ("driver_license_no=D0000000", "D0000000", "driver_license"),
+            (
+                "Employer identification number is 00-0000000",
+                "00-0000000",
+                "company_id",
+            ),
+            ("EIN 00-0000000", "00-0000000", "company_id"),
+            ("NIN: 00000000000", "00000000000", "national_id"),
+            ("Número de pasaporte: X0000000", "X0000000", "passport"),
+            ("Führerschein: B000000", "B000000", "driver_license"),
+            ("統一編號 00000000", "00000000", "company_id"),
+            ("车辆号牌 ABC-0000", "ABC-0000", "license_plate"),
+            ("戶 號 A0000000", "A0000000", "household_no"),
+            ("passport" + " " * 100 + "X0000000", "X0000000", "passport"),
         ):
-            self.assertEqual(self.kept(text, value, label), [(value, label)])
+            self.assertEqual(self.kept(text, value, label), [(value, label)], text)
+
+    def test_an_identity_number_in_a_national_form_needs_no_word(self) -> None:
+        for value in (
+            "A100000000",
+            "100000190001010000",
+            "123-45-6789",
+            "AB 12 34 56 C",
+        ):
+            text = f"row 7, {value}, done"
+            self.assertEqual(
+                self.kept(text, value, "national_id"), [(value, "national_id")], value
+            )
+
+    def test_an_identity_word_inside_a_longer_word_does_not_count(self) -> None:
+        for text in (
+            "template 4500000001",
+            "using 4500000001",
+            "private 4500000001",
+            "found in 4500000001",
+        ):
+            self.assertEqual(self.kept(text, "4500000001", "national_id"), [], text)
+
+    def test_a_person_passes_untouched(self) -> None:
+        self.assertEqual(
+            self.kept("ask Wang Xiaoming", "Wang Xiaoming", "person"),
+            [("Wang Xiaoming", "person")],
+        )
 
     def test_predict_drops_model_noise_but_keeps_rule_spans(self) -> None:
         model = object.__new__(tagger.TaggerModel)
