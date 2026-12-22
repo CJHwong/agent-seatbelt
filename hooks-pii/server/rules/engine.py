@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Protocol, cast
 
+from rules.harmless import is_aws_account, is_harmless, is_no_card
 from rules.secrets import PORTED_RULES, SHARED_ALLOWLIST, TOKEN_RATIO_CEILINGS
 
 
@@ -106,6 +107,16 @@ URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 BANK_ACCOUNT_PATTERN = re.compile(
     r"(?i)\b(?:account|acct)(?:\s+(?:number|no\.?))?"
     r"\s*(?:is|=|:)?\s*(?P<value>\d{8,})\b"
+)
+# The account word in Chinese, Japanese or Korean, then the number with or without its
+# hyphens. Nine digits at least, because a date has eight.
+CJK_ACCOUNT_PATTERN = re.compile(
+    r"(?:帳號|账号|帳戶|账户|口座番号|계좌번호)\s*(?:是|為|为|：|:|=)?\s*"
+    r"(?P<value>\d(?:[ -]?\d){8,18})(?!\d)"
+)
+# A Taiwanese identity number on the same line as the word for the identity card.
+TAIWAN_ID_PATTERN = re.compile(
+    r"身[分份][證证][^\n\d]{0,20}?(?<![A-Za-z])(?P<value>[A-Z][1289]\d{8})(?!\d)"
 )
 IBAN_PATTERN = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b")
 # The same guard as the address rule: refuse a word character on either side,
@@ -275,6 +286,8 @@ RULE_KEYWORDS: dict[re.Pattern[str], tuple[str, ...]] = {
     PHONE_PATTERN: (),
     CARD_PATTERN: (),
     BANK_ACCOUNT_PATTERN: ("acc",),
+    CJK_ACCOUNT_PATTERN: ("帳號", "账号", "帳戶", "账户", "口座番号", "계좌번호"),
+    TAIWAN_ID_PATTERN: ("身分證", "身份證", "身分证", "身份证"),
     IBAN_PATTERN: (),
     IP_PATTERN: (),
     AWS_ACCESS_KEY_PATTERN: ("akia",),
@@ -654,6 +667,9 @@ SECRET_RULES: tuple[tuple[re.Pattern[str], str | None], ...] = (
 SECRET_ALLOWLISTS = {
     GENERIC_SECRET_CONTEXT_PATTERN: (
         re.compile(r"\A[a-z]+(?:[-_][a-z]+)*\Z"),
+        # A constant's name, a header's name or a type: PASSPORT_TOKEN, SessionToken.
+        re.compile(r"\A[A-Z]+(?:[-_][A-Z]+)+\Z"),
+        re.compile(r"\A(?:[A-Z][a-z]{2,}){2,}\Z"),
         re.compile(r"\A\d+\.\d+\}*\Z"),
     ),
     # The keyword needs no "=" or ":" here, so prose matches it: "non-secret
@@ -702,10 +718,14 @@ def _scan_spans(text: str) -> list[dict[str, object]]:
     _append_matches(text, found, EMAIL_PATTERN, "private_email", spans)
     _append_matches(text, found, URL_PATTERN, "private_url", spans, trim_url=True)
     _append_phone_matches(found, spans)
-    _append_card_matches(found, spans)
+    _append_card_matches(text, found, spans)
     _append_matches(
         text, found, BANK_ACCOUNT_PATTERN, "account_number", spans, group_name="value"
     )
+    for pattern in (CJK_ACCOUNT_PATTERN, TAIWAN_ID_PATTERN):
+        _append_matches(
+            text, found, pattern, "account_number", spans, group_name="value"
+        )
     _append_matches(text, found, IBAN_PATTERN, "account_number", spans)
     _append_ip_matches(found, spans)
 
@@ -816,6 +836,8 @@ def _append_matches(
             # an empty span would be dropped by merge_spans, which normalizes
             # start >= end away.
             end = _trim_url_end(text, start, end)
+        if pattern is BANK_ACCOUNT_PATTERN and is_aws_account(text, start):
+            continue
         spans.append({"start": start, "end": end, "label": label})
 
 
@@ -842,6 +864,8 @@ def _append_secret_matches(
         if any(allowed.search(secret) for allowed in allowlist):
             continue
         if _is_method_call(text, start) or _is_code_reference(text, start):
+            continue
+        if is_harmless(text, start):
             continue
         end = _trim_secret_end(text, start, end)
         if start >= end:
@@ -1094,7 +1118,9 @@ def _is_secret_column(header_value: str) -> bool:
 CARD_FIRST_DIGITS = "234568"
 
 
-def _append_card_matches(found: Matches, spans: list[dict[str, object]]) -> None:
+def _append_card_matches(
+    text: str, found: Matches, spans: list[dict[str, object]]
+) -> None:
     for match in found.get(CARD_PATTERN, ()):
         digits = re.sub(r"[ -]", "", match.group())
         if (
@@ -1102,6 +1128,7 @@ def _append_card_matches(found: Matches, spans: list[dict[str, object]]) -> None
             and digits[0] in CARD_FIRST_DIGITS
             and card_layout(match.group())
             and luhn_valid(digits)
+            and not is_no_card(text, match.start(), match.end())
         ):
             spans.append(
                 {"start": match.start(), "end": match.end(), "label": "account_number"}

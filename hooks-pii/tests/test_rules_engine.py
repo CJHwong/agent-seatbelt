@@ -1013,6 +1013,102 @@ class RuleFalsePositiveTests(unittest.TestCase):
         )
 
 
+class CjkNumberTests(unittest.TestCase):
+    def values(self, text: str) -> list[str]:
+        spans = engine.deterministic_spans(text)
+        return [str(s["text"]) for s in spans if s["label"] == "account_number"]
+
+    def test_an_account_number_after_its_word_is_found(self) -> None:
+        for text, value in (
+            ("匯款帳號:007-123-456789", "007-123-456789"),
+            ("口座番号: 1234567890", "1234567890"),
+            ("계좌번호: 1234567890", "1234567890"),
+            ("银行账户是 6222020200112", "6222020200112"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.values(text), [value])
+
+    def test_a_taiwanese_identity_number_is_found(self) -> None:
+        for text in ("身分證借我核對一下 B134567892謝啦", "身份證字號：B134567892"):
+            with self.subTest(text=text):
+                self.assertEqual(self.values(text), ["B134567892"])
+
+    def test_a_date_a_name_or_an_unmarked_id_is_not(self) -> None:
+        for text in (
+            "帳號: 2026-12-22 建立",
+            "帳號: demo1234",
+            "訂單 B134567892 已出貨",
+            "身分證\nB134567892",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.values(text), [])
+
+
+class HarmlessValueTests(unittest.TestCase):
+    """A name, code or prose where a value would be, beside the real value it must not hide."""
+
+    def labels(self, text: str) -> list[str]:
+        spans = engine.deterministic_spans(text)
+        labels = [str(span["label"]) for span in spans]
+        return [label for label in labels if label in ("secret", "account_number")]
+
+    def test_a_name_code_or_prose_is_no_secret(self) -> None:
+        for text in (
+            "GATEWAY_AUTH_TOKEN = 'X-GATEWAY-TOKEN'  # nosec",
+            "PASSPORT_TOKEN: 'AUTH-PASSPORT-TOKEN',",
+            "headers = {'API_KEY': SHARED_API_KEY}",
+            "login({ username: USERNAME, password: PASSWORD });",
+            "params = {'token': account_token}",
+            'return { password: requireEnv("APP1234_PASSWORD") };',
+            "static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);",
+            "GATEWAY_TOKEN = ContextVar('gateway_token', default=None)",
+            "const password = `e2e-${randomBytes(9)}`;",
+            "The password is shown to staff who can change it.",
+            "It does not mean the password is wrong: try again.",
+            "a.env:12:AWS_SECRET_ACCESS_KEY=\nservices/app/readme.md:92:SOME_FLAG=1",
+            'monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.labels(text), [])
+
+    def test_a_real_value_in_the_same_place_still_warns(self) -> None:
+        for text in (
+            "GATEWAY_AUTH_TOKEN = 'X7-GATEWAY-9QK2'",
+            "password=PASSWORD",
+            "password: Sunshine_Rain",
+            'password = SecretStr("kd83hfa92k")',
+            "const password = `kd83hfa92k`;",
+            "The password is sunshine today.",
+            "The password is wrongway7.",
+            "AWS_SECRET_ACCESS_KEY=\nkd83HFa92kPq7Zx1Lm4Tn8Vb3Ws6Yc0Rd5Ge2Hj",
+            "SLACK_BOT_TOKEN=xoxb-123456789012-abcdefABCDEF",
+            "token: 'LwQeHbWxOaNxFyGlOuJe'",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.labels(text), ["secret"])
+
+    def test_an_aws_account_id_is_no_bank_account(self) -> None:
+        self.assertEqual(self.labels("[AWS Account: 123456789012]"), [])
+        self.assertEqual(self.labels("Account: 123456789012"), ["account_number"])
+
+    def test_a_card_number_by_chance_is_no_card(self) -> None:
+        card = "4111111111111111"
+        self.assertEqual(self.labels(f"9aa0c{card}f76 fix: a typo"), [])
+        self.assertEqual(self.labels(f"--launch-time-ticks={card} --x"), [])
+        for text in (f"card {card}", f"Key = 9aa0c{card}f76", "a" * 200 + card + "f"):
+            with self.subTest(text=text):
+                self.assertNotEqual(self.labels(text), [])
+
+    def test_a_long_run_is_checked_in_linear_time(self) -> None:
+        for piece in ("A-", "a_", "Ab", "a.", "A_", "/a.b", "-"):
+            text = "password is\n" + piece * 20000 + "!"
+            began = time.perf_counter()
+            for start in (0, 12):
+                engine.is_harmless(text, start)
+            with self.subTest(piece=piece):
+                self.assertLess(time.perf_counter() - began, 0.5)
+
+
 class PortedRuleTests(unittest.TestCase):
     def test_every_rule_finds_its_sample(self) -> None:
         self.assertEqual(

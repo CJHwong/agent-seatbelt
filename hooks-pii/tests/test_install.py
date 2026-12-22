@@ -69,6 +69,7 @@ SERVER_FILES = (
     "detectors/tagger.py",
     "rules/__init__.py",
     "rules/engine.py",
+    "rules/harmless.py",
     "rules/tagger_rules.py",
     "rules/secrets.py",
     "rules/cl100k_base.tokens.gz",

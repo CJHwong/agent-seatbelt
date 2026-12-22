@@ -102,6 +102,15 @@ A keyed secret must be a value. The rules skip code that reads one from elsewher
 `process.env.APP_PASSWORD`, `user.password`, `load_token(path)`, `tokens[i]` or `password: string`.
 A quoted value always counts as a value, and so does one that a call wraps, as in `Some("...")`.
 
+They also skip a value that the text itself shows to be something else: an HTTP header's
+name, a variable or type name, a template such as `` `e2e-${randomBytes(9)}` ``, a sentence
+such as "the password is shown to staff", a search result on the line after an empty key,
+and a Slack stand-in such as `xoxb-test`. An AWS account id is not a bank account, and
+digits inside a hash are not a card. A value in doubt still warns.
+
+The rules find an account number after its word in Chinese, Japanese or Korean, such as
+`匯款帳號:007-123-456789`, and a Taiwanese identity number on the same line as `身分證`.
+
 Rules also add a handle found in an `author=`, `reviewer:` or `github:` field. Only the
 `secret` and `account_number` findings of the deterministic rules join the result. The
 other rules flag every URL and email by shape, so they would put back what the tagger's
