@@ -1013,6 +1013,28 @@ class RuleFalsePositiveTests(unittest.TestCase):
         )
 
 
+class EscapedJsonTests(unittest.TestCase):
+    """JSON inside a JSON string, as a tool result in a session log holds it."""
+
+    def secrets(self, text: str) -> list[str]:
+        spans = engine.deterministic_spans(text)
+        return [str(s["text"]) for s in spans if s["label"] == "secret"]
+
+    def test_a_key_in_escaped_json_is_found(self) -> None:
+        for slashes in ("", "\\", "\\\\\\"):
+            quote = slashes + '"'
+            for key in ("token", "db_password"):
+                text = f"{{{quote}{key}{quote}: {quote}4f9ac81e07bd2356{quote}}}"
+                with self.subTest(text=text):
+                    self.assertEqual(self.secrets(text), ["4f9ac81e07bd2356"])
+
+    def test_words_in_escaped_json_are_not(self) -> None:
+        for value in ("not-a-secret", "X-GATEWAY-TOKEN", "<your token>"):
+            text = f'{{\\"token\\": \\"{value}\\"}}'
+            with self.subTest(text=text):
+                self.assertEqual(self.secrets(text), [])
+
+
 class CjkNumberTests(unittest.TestCase):
     def values(self, text: str) -> list[str]:
         spans = engine.deterministic_spans(text)
