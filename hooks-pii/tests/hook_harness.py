@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Iterator
+from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, ClassVar
@@ -28,8 +28,8 @@ from typing import Any, ClassVar
 TESTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS_DIR.parent / "server"))
 
-from fake_pii_server import NoLookupHTTPServer  # noqa: E402
 from answer import HookError, Policy, answer  # noqa: E402
+from fake_pii_server import NoLookupHTTPServer  # noqa: E402
 
 HOOK_PATH = TESTS_DIR.parent / "hook" / "check.sh"
 FAKE_SERVER_PATH = TESTS_DIR / "fake_pii_server.py"
@@ -97,7 +97,7 @@ class FakePiiHandler(BaseHTTPRequestHandler):
     # for a payload far above its cap.
     refuse_body_above: ClassVar[int | None] = None
 
-    detector_response: ClassVar[dict[str, object]] = {
+    detector_response: ClassVar[dict[str, Any]] = {
         "spans": [
             {
                 "start": 8,
@@ -111,7 +111,7 @@ class FakePiiHandler(BaseHTTPRequestHandler):
 
     @classmethod
     @contextlib.contextmanager
-    def responding_with(cls, spans: list[dict[str, object]]) -> Iterator[None]:
+    def responding_with(cls, spans: list[dict[str, object]]) -> Generator[None]:
         """Swap the fixed span set for one test."""
         original_response = cls.detector_response
         cls.detector_response = {"spans": spans, "processing_ms": 1.2}
@@ -122,7 +122,7 @@ class FakePiiHandler(BaseHTTPRequestHandler):
 
     @classmethod
     @contextlib.contextmanager
-    def unhealthy(cls, status: int = 503) -> Iterator[None]:
+    def unhealthy(cls, status: int = 503) -> Generator[None]:
         """Report a health failure, which sends the hook down its failure path."""
         original_status = cls.health_status
         cls.health_status = status
@@ -180,7 +180,7 @@ class FakePiiHandler(BaseHTTPRequestHandler):
 
     def _detect(self, text: str) -> tuple[list[dict], Any]:
         response = self.detector_response
-        return response["spans"], response.get("processing_ms", "?")  # type: ignore[return-value]
+        return response["spans"], response.get("processing_ms", "?")
 
     def _send_text(self, text: str, status_code: int) -> None:
         encoded_body = text.encode("utf-8")

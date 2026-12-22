@@ -32,14 +32,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
-import numpy as np  # ty: ignore[unresolved-import]
-import torch  # ty: ignore[unresolved-import]
-from tokenizers import (  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[import-not-found]
+import torch  # ty: ignore[import-not-found]
+from tokenizers import (  # ty: ignore[import-not-found]
     Tokenizer,
     models,
     pre_tokenizers,
 )
-from transformers import (  # ty: ignore[unresolved-import]
+from transformers import (  # ty: ignore[import-not-found]
     BertConfig,
     BertForTokenClassification,
 )
@@ -47,31 +47,32 @@ from transformers import (  # ty: ignore[unresolved-import]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
 from detectors.redact_torch import (
-    build_transition_tables,
-    choose_device,
-    chunk_token_ranges,
     CONTENT_WINDOW_LENGTH,
-    deterministic_spans,
-    ensure_assets,
+    MAX_SEQUENCE_LENGTH,
+    MODEL_LABEL_MAP,
+    NEG_INF,
+    WINDOW_OVERLAP,
+    WINDOW_STEP,
     Handler,
     InputTooLargeError,
     LabelSpace,
+    NoLookupHTTPServer,
+    RedactModel,
+    _trim_span_whitespace,
+    _window_ranges,
+    build_transition_tables,
+    choose_device,
+    chunk_token_ranges,
+    deterministic_spans,
+    ensure_assets,
     labels_to_spans,
     main,
     map_model_label,
     max_body_bytes,
-    MAX_SEQUENCE_LENGTH,
     merge_spans,
-    MODEL_LABEL_MAP,
-    NEG_INF,
-    NoLookupHTTPServer,
-    RedactModel,
     valid_transition,
     viterbi_decode,
-    WINDOW_OVERLAP,
-    WINDOW_STEP,
 )
-from detectors.redact_torch import _trim_span_whitespace, _window_ranges
 
 # The fixture cache holds a real, locally built checkpoint: a two-layer-free BERT
 # with a tiny hidden size and a WordLevel tokenizer. Nothing is downloaded. The

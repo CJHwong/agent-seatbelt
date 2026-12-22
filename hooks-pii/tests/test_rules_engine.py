@@ -11,14 +11,13 @@ import itertools
 import json
 import re
 import sys
+import time
 import types
 import unicodedata
-import time
 import unittest
 from pathlib import Path
 from typing import cast
 from unittest import mock
-
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
@@ -1297,7 +1296,8 @@ class NativeEngineTests(unittest.TestCase):
                 self.assert_same_as_python(text)
 
     def test_a_character_the_unicode_tables_disagree_on_is_declined(self) -> None:
-        from rules import pii_rules_native  # ty: ignore[unresolved-import]
+        # A compiled module: git ignores the build, so ty cannot find it.
+        from rules import pii_rules_native  # ty: ignore[missing-module-member]
 
         decline = engine._native_decline_characters(pii_rules_native)
         newer = [c for c in decline if c not in engine.FOLDING_CHARACTERS]
@@ -1313,7 +1313,8 @@ class NativeEngineTests(unittest.TestCase):
         A text without those characters is matched with PCRE2's \\w and \\b,
         so any other difference would reach a result.
         """
-        from rules import pii_rules_native  # ty: ignore[unresolved-import]
+        # A compiled module: git ignores the build, so ty cannot find it.
+        from rules import pii_rules_native  # ty: ignore[missing-module-member]
 
         every = "".join(
             map(chr, itertools.chain(range(0xD800), range(0xE000, 0x110000)))
@@ -1331,7 +1332,8 @@ class NativeEngineTests(unittest.TestCase):
         a character the two engines place differently must be unassigned
         in at least one Unicode table.
         """
-        from rules import pii_rules_native  # ty: ignore[unresolved-import]
+        # A compiled module: git ignores the build, so ty cannot find it.
+        from rules import pii_rules_native  # ty: ignore[missing-module-member]
 
         derived = engine._derive_decline_characters(pii_rules_native.class_members)
         native_unassigned = set(

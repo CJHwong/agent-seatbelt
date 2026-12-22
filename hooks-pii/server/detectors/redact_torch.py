@@ -25,15 +25,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 
-import numpy as np  # ty: ignore[unresolved-import]
-import torch  # ty: ignore[unresolved-import]
-from tokenizers import Tokenizer  # ty: ignore[unresolved-import]
-from transformers import (  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[import-not-found]
+import torch  # ty: ignore[import-not-found]
+from rules.engine import deterministic_spans, merge_spans
+from tokenizers import Tokenizer  # ty: ignore[import-not-found]
+from transformers import (  # ty: ignore[import-not-found]
     BertConfig,
     BertForTokenClassification,
 )
-
-from rules.engine import deterministic_spans, merge_spans
 
 REDACT_REPO = os.environ.get("REDACT_REPO", "desert-ant-labs/redact")
 REDACT_REVISION = os.environ.get("REDACT_REVISION", "v0.4.0")

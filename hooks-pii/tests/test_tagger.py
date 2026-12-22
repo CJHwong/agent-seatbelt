@@ -16,14 +16,13 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
-import numpy as np  # ty: ignore[unresolved-import]
-
+import numpy as np  # ty: ignore[import-not-found]
 from detectors import tagger
-from rules.engine import SPAN_PRIORITY
 from detectors.tagger import (
     COREML_FILES,
     LABEL_MAP,
@@ -36,6 +35,7 @@ from detectors.tagger import (
     join_touching,
     viterbi,
 )
+from rules.engine import SPAN_PRIORITY
 
 TYPES = ["person", "secret"]
 LABELS = ["O"] + [
@@ -530,7 +530,7 @@ class NeuralEngineLoadTests(unittest.TestCase):
 class WindowShortcutTests(unittest.TestCase):
     def model(self, logits: np.ndarray) -> tuple[tagger.TaggerModel, MagicMock]:
         model = object.__new__(tagger.TaggerModel)
-        model.forward = SimpleNamespace(logits=lambda ids: logits)
+        model.forward = cast(Any, SimpleNamespace(logits=lambda ids: logits))
         model.outside = 0
         decode = MagicMock(return_value=["decoded"])
         model.decode = decode
@@ -586,7 +586,7 @@ class ExportedTaggerTests(unittest.TestCase):
         key = "AKIA" + "Q3EGRZ7MXN2PLW4T"
         text = f"author=mchen pushed with {key}; see https://docs.python.org/3/library/re.html"
         labels = {
-            (text[span["start"] : span["end"]], span["label"])
+            (text[cast(int, span["start"]) : cast(int, span["end"])], span["label"])
             for span in self.model.predict(text)
         }
         self.assertIn(("mchen", "private_username"), labels)

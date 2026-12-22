@@ -25,8 +25,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-import numpy as np  # ty: ignore[unresolved-import]
-from ai_edge_litert.interpreter import Interpreter  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[import-not-found]
+from ai_edge_litert.interpreter import Interpreter  # ty: ignore[import-not-found]
 
 from detectors.redact_torch import (
     CACHE_DIR,
@@ -57,7 +57,7 @@ def ensure_assets() -> Path:
     label space beside it have to come from the same release, and
     `_check_graph_contract` refuses the pair when they do not.
     """
-    from huggingface_hub import hf_hub_download  # ty: ignore[unresolved-import]
+    from huggingface_hub import hf_hub_download  # ty: ignore[import-not-found]
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     for name in REQUIRED_FILES:

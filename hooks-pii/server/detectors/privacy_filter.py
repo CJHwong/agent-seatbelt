@@ -10,11 +10,10 @@ import json
 import os
 from pathlib import Path
 
-import numpy as np  # ty: ignore[unresolved-import]
-import onnxruntime as ort  # ty: ignore[unresolved-import]
-from huggingface_hub import hf_hub_download  # ty: ignore[unresolved-import]
-from tokenizers import Tokenizer  # ty: ignore[unresolved-import]
-
+import numpy as np  # ty: ignore[import-not-found]
+import onnxruntime as ort  # ty: ignore[import-not-found]
+from huggingface_hub import hf_hub_download  # ty: ignore[import-not-found]
+from tokenizers import Tokenizer  # ty: ignore[import-not-found]
 
 HF_REPO = "openai/privacy-filter"
 CACHE_DIR = Path(os.environ.get("OPF_CACHE_DIR", Path.home() / ".cache" / "opf"))

@@ -36,12 +36,11 @@ from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import numpy as np  # ty: ignore[unresolved-import]
-import onnxruntime  # ty: ignore[unresolved-import]
-from tokenizers import Tokenizer  # ty: ignore[unresolved-import]
-
+import numpy as np  # ty: ignore[import-not-found]
+import onnxruntime  # ty: ignore[import-not-found]
 from rules.engine import ENVIRONMENT_SUFFIX, deterministic_spans, merge_spans
 from rules.tagger_rules import apply_chain
+from tokenizers import Tokenizer  # ty: ignore[import-not-found]
 
 # Release 2026.10 of the model repository.
 TAGGER_REPO = "cjhwong/seatbelt-pii-tagger"
@@ -189,7 +188,7 @@ def download(graph: str) -> Path:
     graph under a running hook. The CPU graph comes too on Apple Silicon, so a failed
     Core ML load still has something to fall back to.
     """
-    from huggingface_hub import hf_hub_download  # ty: ignore[unresolved-import]
+    from huggingface_hub import hf_hub_download  # ty: ignore[import-not-found]
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     package = COREML_FILES if neural_engine_available() else ()
@@ -393,7 +392,7 @@ class NeuralEngineForward:
 
     @classmethod
     def load(cls, package: Path) -> NeuralEngineForward:
-        import coremltools  # ty: ignore[unresolved-import]
+        import coremltools  # ty: ignore[import-not-found]
 
         # The package names its own lengths, so an older package with fewer of them
         # still loads rather than falling back to the CPU.
