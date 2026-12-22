@@ -24,6 +24,8 @@ KEEP_FROM = 0.1
 BEFORE_CHARS = 300
 AFTER_CHARS = 200
 VALUE_CHARS = 400
+# The network has no positions past this, and dense text can reach it inside the window.
+MAX_TOKENS = 512
 # A call takes about 3 ms, so this many add about 0.1 s to a text full of ids.
 MAX_JUDGED = 32
 THREADS = 2
@@ -63,7 +65,7 @@ class SecretJudge:
         return chance is not None and chance < KEEP_FROM
 
     def chance(self, text: str, start: int, end: int) -> float | None:
-        """How likely the value is a secret, or None when its window does not hold it."""
+        """How likely the value is a secret, or None when the judge cannot read its window."""
         offset = max(0, start - BEFORE_CHARS)
         encoding = self.tokenizer.encode(text[offset : end + AFTER_CHARS])
         first, last = start - offset, min(end, start + VALUE_CHARS) - offset
@@ -72,7 +74,7 @@ class SecretJudge:
             for index, (left, right) in enumerate(encoding.offsets)
             if right > left and left < last and first < right
         ]
-        if not inside:
+        if not inside or len(encoding.ids) > MAX_TOKENS:
             return None
         ids = np.array([encoding.ids], dtype=np.int64)
         feed = {

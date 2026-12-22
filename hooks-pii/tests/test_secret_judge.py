@@ -80,6 +80,13 @@ class DropHarmlessTests(unittest.TestCase):
         judge = judge_that_says(0.0, limit=5)
         self.assertEqual(judge.drop_harmless(self.text, [self.found], []), [self.found])
 
+    def test_a_window_too_long_for_the_network_is_not_judged(self) -> None:
+        text = self.text + "x" * 600
+        judge = judge_that_says(0.0)
+        found = secret(11, 11 + secret_judge.VALUE_CHARS)
+        self.assertEqual(judge.drop_harmless(text, [found], []), [found])
+        judge.session.run.assert_not_called()
+
     def test_findings_after_the_cap_stay(self) -> None:
         text = "ab " * (MAX_JUDGED + 3)
         spans = [secret(at * 3, at * 3 + 2) for at in range(MAX_JUDGED + 3)]

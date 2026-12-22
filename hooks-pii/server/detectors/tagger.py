@@ -40,13 +40,13 @@ import numpy as np  # ty: ignore[unresolved-import]
 import onnxruntime  # ty: ignore[unresolved-import]
 from tokenizers import Tokenizer  # ty: ignore[unresolved-import]
 
-from detectors.secret_judge import load_judge
+from detectors.secret_judge import JUDGE_GRAPH, load_judge
 from rules.engine import ENVIRONMENT_SUFFIX, deterministic_spans, merge_spans
 from rules.tagger_rules import apply_chain
 
-# Release 2026.10 of the model repository.
+# Release 2026.12 of the model repository.
 TAGGER_REPO = "cjhwong/seatbelt-pii-tagger"
-TAGGER_REVISION = "b6a894eafd18475b3dad4620def0017ce9589838"
+TAGGER_REVISION = "99e876aaba8e4ccf898d7daa65e16e53edacdc38"
 CACHE_DIR = Path.home() / ".cache" / "pii-tagger"
 GRAPH_INT8 = "model.int8.onnx"
 GRAPH_FP32 = "model.onnx"
@@ -194,7 +194,7 @@ def download(graph: str) -> Path:
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     package = COREML_FILES if neural_engine_available() else ()
-    for name in (graph, *REQUIRED_FILES, *package):
+    for name in (graph, *REQUIRED_FILES, JUDGE_GRAPH, *package):
         hf_hub_download(
             repo_id=TAGGER_REPO,
             filename=name,

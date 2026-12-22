@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 import numpy as np  # ty: ignore[unresolved-import]
 
 from detectors import tagger
+from detectors.secret_judge import JUDGE_GRAPH
 from rules.engine import SPAN_PRIORITY
 from detectors.tagger import (
     COREML_FILES,
@@ -404,7 +405,8 @@ class AssetDirTests(unittest.TestCase):
             ):
                 self.assertEqual(asset_dir(), Path(folder))
         self.assertEqual(
-            [call["filename"] for call in calls], ["model.int8.onnx", *REQUIRED_FILES]
+            [call["filename"] for call in calls],
+            ["model.int8.onnx", *REQUIRED_FILES, JUDGE_GRAPH],
         )
         self.assertTrue(
             all(
@@ -432,7 +434,9 @@ class AssetDirTests(unittest.TestCase):
                 patch("huggingface_hub.hf_hub_download", download),
             ):
                 asset_dir()
-        self.assertEqual(names, ["model.int8.onnx", *REQUIRED_FILES, *COREML_FILES])
+        self.assertEqual(
+            names, ["model.int8.onnx", *REQUIRED_FILES, JUDGE_GRAPH, *COREML_FILES]
+        )
 
     def test_a_folder_missing_files_names_them(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

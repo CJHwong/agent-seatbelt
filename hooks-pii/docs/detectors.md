@@ -116,21 +116,21 @@ So is a value of letters and digits right after the word `password`, as in `pass
 A number in hyphenated groups after a currency code, such as `HKD:012-345-67890123`, is an
 account number.
 
-A tagger folder may also hold `judge.int8.onnx`, a second small model. It reads the text around
+The release also holds `judge.int8.onnx`, a second small model. It reads the text around
 a secret that only the tagger found, and drops the finding when a secret is unlikely there. It
 never adds a finding and never judges one that a rule made. Every doubt keeps the finding: an
-error, a value past its window, and every finding after the first 32 of a text. Release 2026.10
-holds no judge, so nothing changes with it.
+error, a window it cannot read, and every finding after the first 32 of a text. A folder of your
+own (`PII_TAGGER_DIR`) works without this file, and then every finding stays.
 
 Rules also add a handle found in an `author=`, `reviewer:` or `github:` field. Only the
 `secret` and `account_number` findings of the deterministic rules join the result. The
 other rules flag every URL and email by shape, so they would put back what the tagger's
 rules dropped.
 
-The model is [seatbelt-pii-tagger](https://huggingface.co/cjhwong/seatbelt-pii-tagger), release 2026.10.
+The model is [seatbelt-pii-tagger](https://huggingface.co/cjhwong/seatbelt-pii-tagger), release 2026.12.
 On first use it downloads `model.int8.onnx` (36 MB), or `model.onnx` with
 `PII_TAGGER_FP32=1`, plus `tokenizer.json`, `labels.json`, `persons.txt.gz`,
-`places.txt.gz` and `tagger.json`, into `~/.cache/pii-tagger`. The revision is pinned to
+`places.txt.gz`, `tagger.json` and `judge.int8.onnx` (36 MB), into `~/.cache/pii-tagger`. The revision is pinned to
 the release commit:
 
 ```bash
