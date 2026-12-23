@@ -1130,6 +1130,10 @@ class HarmlessValueTests(unittest.TestCase):
             "login({ username: USERNAME, password: PASSWORD });",
             "params = {'token': account_token}",
             'return { password: requireEnv("APP1234_PASSWORD") };',
+            "password = os.environ['DB_PASSWORD']",
+            'api_key = os.environ["OPENAI_API_KEY"]',
+            "password = config['APP1234_PASSWORD']",
+            "db_password = os.environ['DB_PASSWORD'] or None",
             "static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);",
             "GATEWAY_TOKEN = ContextVar('gateway_token', default=None)",
             "const password = `e2e-${randomBytes(9)}`;",
@@ -1148,6 +1152,11 @@ class HarmlessValueTests(unittest.TestCase):
             "password: Sunshine_Rain",
             'password = SecretStr("kd83hfa92k")',
             "const password = `kd83hfa92k`;",
+            "password = Kd83['hfa92k']",
+            "password = config['kd83hfa92k']",
+            "password = 'config[DB_PASSWORD]'",
+            "password = os.environ['DB_PASSWORD'] or 'kd83hfa92k'",
+            "password = ENV['DB_PASSWORD'] || 'kd83hfa92k'",
             "The password is sunshine today.",
             "The password is wrongway7.",
             "AWS_SECRET_ACCESS_KEY=\nkd83HFa92kPq7Zx1Lm4Tn8Vb3Ws6Yc0Rd5Ge2Hj",
@@ -1170,7 +1179,7 @@ class HarmlessValueTests(unittest.TestCase):
                 self.assertNotEqual(self.labels(text), [])
 
     def test_a_long_run_is_checked_in_linear_time(self) -> None:
-        for piece in ("A-", "a_", "Ab", "a.", "A_", "/a.b", "-"):
+        for piece in ("A-", "a_", "Ab", "a.", "A_", "/a.b", "-", "a['"):
             text = "password is\n" + piece * 20000 + "!"
             began = time.perf_counter()
             for start in (0, 12):
