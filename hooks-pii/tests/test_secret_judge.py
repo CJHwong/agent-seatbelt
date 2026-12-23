@@ -48,10 +48,10 @@ class DropHarmlessTests(unittest.TestCase):
 
     def test_a_harmless_secret_is_dropped_and_a_likely_one_stays(self) -> None:
         self.assertEqual(
-            judge_that_says(0.04).drop_harmless(self.text, [self.found], []), []
+            judge_that_says(0.09).drop_harmless(self.text, [self.found], []), []
         )
         self.assertEqual(
-            judge_that_says(0.06).drop_harmless(self.text, [self.found], []),
+            judge_that_says(0.11).drop_harmless(self.text, [self.found], []),
             [self.found],
         )
 

@@ -43,9 +43,9 @@ from rules.engine import ENVIRONMENT_SUFFIX, deterministic_spans, merge_spans
 from rules.tagger_rules import apply_chain
 from tokenizers import Tokenizer  # ty: ignore[import-not-found]
 
-# Release 2026.12.1 of the model repository.
+# Release 2026.12 of the model repository.
 TAGGER_REPO = "cjhwong/seatbelt-pii-tagger"
-TAGGER_REVISION = "38eda400a7d2d744e59a9c3c1b3715ce76355a8e"
+TAGGER_REVISION = "1d9aae6d265866ab40f9c6efc58f21220dfaac60"
 CACHE_DIR = Path.home() / ".cache" / "pii-tagger"
 GRAPH_INT8 = "model.int8.onnx"
 GRAPH_FP32 = "model.onnx"
