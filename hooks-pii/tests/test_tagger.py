@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import io
 import os
+import random
+import string
 import sys
 import tempfile
 import time
@@ -602,6 +604,16 @@ class LoadForwardTests(unittest.TestCase):
         self.assertEqual(forward, "cpu forward")
 
 
+SENTENCES_WITHOUT_A_NAME = [
+    "I copied {} from the console yesterday.",
+    "The admin page showed {} only once.",
+    "I pasted {} into the terminal by mistake.",
+    "She gave me {} for the staging account.",
+    "{} is the one we use in production.",
+    "先用 {} 測試看看",
+]
+
+
 @unittest.skipUnless(
     os.environ.get("PII_TAGGER_DIR"), "PII_TAGGER_DIR names no exported tagger"
 )
@@ -620,6 +632,29 @@ class ExportedTaggerTests(unittest.TestCase):
         self.assertIn(("mchen", "private_username"), labels)
         self.assertIn((key, "secret"), labels)
         self.assertFalse(any(label == "private_url" for _, label in labels))
+
+    def test_a_secret_in_a_sentence_is_found_when_no_word_names_it(self) -> None:
+        """Release 2026.12 lost most of these: the two models had only seen named secrets."""
+        picker = random.Random(5)
+        letters = string.ascii_letters + string.digits
+        for sentence in SENTENCES_WITHOUT_A_NAME:
+            values = ["".join(picker.choices(letters, k=38)) + "a7" for _ in range(10)]
+            found = [
+                any(
+                    span["label"] == "secret"
+                    for span in self.model.predict(sentence.format(value))
+                )
+                for value in values
+            ]
+            with self.subTest(sentence=sentence):
+                self.assertGreaterEqual(sum(found), 9)
+
+    def test_an_unnamed_commit_in_terminal_output_is_no_secret(self) -> None:
+        picker = random.Random(6)
+        commits = ["".join(picker.choices("0123456789abcdef", k=40)) for _ in range(20)]
+        text = "".join(f"{commit}\trefs/heads/main\n" for commit in commits)
+        labels = [span["label"] for span in self.model.predict(text)]
+        self.assertNotIn("secret", labels)
 
     def test_a_long_text_spans_several_windows(self) -> None:
         text = "今天天氣很好。" * 200 + "聯絡王小明 0912-345-678。"
