@@ -25,8 +25,12 @@ VARIABLE = re.compile(
     rf"|(?:[a-z]+_)+{SECRET_WORD}{CODE_END}"
 )
 # A setting looked up by its name. A number may be part of the name: APP1234_PASSWORD.
+SETTING_NAME = r"[\"'][A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:PASSWORD|TOKEN|SECRET|KEY)[\"']"
 LOOKUP = re.compile(
-    r"[A-Za-z_][\w.]*\([\"'][A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:PASSWORD|TOKEN|SECRET|KEY)[\"']"
+    rf"[A-Za-z_][\w.]*(?:\({SETTING_NAME}"
+    # os.environ['DB_PASSWORD']. A quoted fallback behind it, as in ... or 'value', may be
+    # a real secret, so that line still warns.
+    rf"|\[{SETTING_NAME}\](?!\s*(?:or\b|\|\||\?\?)\s*[\"'`]))"
 )
 # A type or a constructor of two or more words, as in NEXT_TOKEN: AtomicU64 = or
 # TOKEN = ContextVar('user_token'. The first argument must be words, because
