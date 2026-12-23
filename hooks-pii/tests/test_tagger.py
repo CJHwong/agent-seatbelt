@@ -634,7 +634,7 @@ class ExportedTaggerTests(unittest.TestCase):
         self.assertFalse(any(label == "private_url" for _, label in labels))
 
     def test_a_secret_in_a_sentence_is_found_when_no_word_names_it(self) -> None:
-        """Release 2026.12 lost most of these: the two models had only seen named secrets."""
+        """The first build of 2026.12 lost most of these: its models had only seen named secrets."""
         picker = random.Random(5)
         letters = string.ascii_letters + string.digits
         for sentence in SENTENCES_WITHOUT_A_NAME:

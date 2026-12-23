@@ -21,7 +21,7 @@ from tokenizers import Tokenizer  # ty: ignore[import-not-found]
 JUDGE_GRAPH = "judge.int8.onnx"
 # Low on purpose: a missed secret costs more than a false warning. Chosen on public code and
 # real tool output, then checked once on sentences that no choice had used.
-KEEP_FROM = 0.05
+KEEP_FROM = 0.1
 BEFORE_CHARS = 300
 AFTER_CHARS = 200
 VALUE_CHARS = 400
