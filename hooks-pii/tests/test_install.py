@@ -1068,6 +1068,44 @@ class IdempotencyTests(InstallerHarness):
         self.assertEqual(len(self.commands(document, "UserPromptSubmit")), 1)
         self.assertEqual(len(self.entries(document, "PostToolUse")), 1)
 
+    def test_a_timeout_the_user_set_is_kept(self) -> None:
+        """A slower machine raises it. A reset would also make Codex ask for trust again."""
+        self.add_agent("claude")
+        self.add_agent("codex")
+        self.run_installer()
+        files = (
+            self.home / ".claude" / "settings.json",
+            self.home / ".codex" / "hooks.json",
+        )
+        events = ("UserPromptSubmit", "PreToolUse", "PostToolUse")
+        for file in files:
+            document = json.loads(file.read_text())
+            for event in events:
+                document["hooks"][event][0]["hooks"][0]["timeout"] = 30
+            file.write_text(json.dumps(document))
+
+        result = self.run_installer()
+
+        self.assertNotIn("Codex scans nothing until you trust", result.stdout)
+        for file in files:
+            document = json.loads(file.read_text())
+            for event in events:
+                hook = self.entries(document, event)[0]["hooks"][0]
+                self.assertEqual(hook["timeout"], 30)
+
+    def test_an_entry_without_a_timeout_gets_the_default(self) -> None:
+        self.add_agent("claude")
+        self.run_installer("--no-codex")
+        file = self.home / ".claude" / "settings.json"
+        document = self.settings()
+        del document["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+        file.write_text(json.dumps(document))
+
+        self.run_installer("--no-codex")
+
+        hook = self.entries(self.settings(), "PreToolUse")[0]["hooks"][0]
+        self.assertEqual(hook["timeout"], 20)
+
     def test_a_new_matcher_replaces_the_existing_entry(self) -> None:
         """The documented upgrade path: an existing install picks up a matcher change."""
         self.add_agent("claude")

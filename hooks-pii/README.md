@@ -73,7 +73,7 @@ Flags:
 
 The installer stops a server already running on the port, because a running server keeps the code it started with. Then, before wiring, it does a pilot run: it starts the selected server once, smoke-tests it, and leaves it warm. The tagger downloads to `~/.cache/pii-tagger/`, the Redact graph to `~/.cache/redact/` and the OpenAI model to `~/.cache/opf/`. `redact-torch` needs its checkpoint already in the cache. Pass `--no-pilot` to skip the pilot. The next hook call then starts the server.
 
-The installer is idempotent. Running it again does not duplicate hook entries. It updates matching entries in place.
+The installer is idempotent. Running it again does not duplicate hook entries. It updates matching entries in place, and keeps a `timeout` you changed.
 
 ## Requirements
 
