@@ -327,6 +327,15 @@ other_commands() {
     jq -cn '$ARGS.positional' --args "${candidates[@]}"
 }
 
+# One hook entry, on one line. Codex lists a hook by its statusMessage and shows "Unnamed
+# hook" without one; Claude Code shows it while the hook runs. A prompt hook has no matcher.
+# Args: $1 = command, $2 = what the hook checks, $3 = matcher or nothing.
+hook_entry() {
+    # shellcheck disable=SC2016  # jq source
+    jq -cn --arg cmd "$1" --arg name "PII detector: check the $2" --arg matcher "${3:-}" \
+        '(if $matcher == "" then {} else {matcher: $matcher} end) + {hooks:[{type:"command",command:$cmd,timeout:20,statusMessage:$name}]}'
+}
+
 wire_agent() {
     local label="$1" target="$2" posttool_mode="$3" pretool_mode="$4" hook="$5"
     local posttool_matcher="$POSTTOOL_MATCHER_CLAUDE"
@@ -338,15 +347,13 @@ wire_agent() {
     local posttool_cmd="$hook --mode $posttool_mode"
 
     local prompt_entry
-    prompt_entry=$(jq -cn --arg cmd "$prompt_cmd" \
-        '{hooks:[{type:"command",command:$cmd,timeout:20}]}')
+    prompt_entry=$(hook_entry "$prompt_cmd" "prompt")
     add_entry "$target" "UserPromptSubmit" "$prompt_entry" "$prompt_cmd" "$(other_commands "$hook" prompt)"
     echo "  [$label] UserPromptSubmit -> $prompt_cmd"
 
     if [ "$PROMPT_ONLY" -eq 0 ]; then
         local posttool_entry
-        posttool_entry=$(jq -cn --arg cmd "$posttool_cmd" --arg matcher "$posttool_matcher" \
-            '{matcher:$matcher,hooks:[{type:"command",command:$cmd,timeout:20}]}')
+        posttool_entry=$(hook_entry "$posttool_cmd" "tool output" "$posttool_matcher")
         add_entry "$target" "PostToolUse" "$posttool_entry" "$posttool_cmd" "$(other_commands "$hook" "$posttool_mode")"
         echo "  [$label] PostToolUse ($posttool_matcher) -> $posttool_cmd"
 
@@ -362,8 +369,7 @@ wire_agent() {
             pretool_matcher="$PRETOOL_MATCHER_CODEX"
         fi
         local pretool_entry
-        pretool_entry=$(jq -cn --arg cmd "$pretool_cmd" --arg matcher "$pretool_matcher" \
-            '{matcher:$matcher,hooks:[{type:"command",command:$cmd,timeout:20}]}')
+        pretool_entry=$(hook_entry "$pretool_cmd" "tool input" "$pretool_matcher")
         add_entry "$target" "PreToolUse" "$pretool_entry" "$pretool_cmd" "$(other_commands "$hook" "$pretool_mode")"
         echo "  [$label] PreToolUse ($pretool_matcher) -> $pretool_cmd"
     else
@@ -568,16 +574,14 @@ echo "Wiring hooks..."
 if [ "$CLAUDE_PRESENT" -eq 1 ]; then
     wire_agent "claude" "$CLAUDE_SETTINGS" "claude-posttool" "claude-pretool" "$HOOK_COMMAND"
 fi
-# Read before the wiring rewrites the file: Codex runs a command only once trusted.
+# Codex runs a hook only once trusted, and trust covers the whole entry and its place.
+# So any change the wiring makes to its hooks needs trust again.
+codex_hook_entries() { jq -cS '.hooks // {}' "$CODEX_HOOKS" 2>/dev/null || true; }
 CODEX_NEEDS_TRUST=0
 if [ "$CODEX_PRESENT" -eq 1 ]; then
-    # Codex binds trust to an entry's place too, so a hook that moves needs a re-trust.
-    # It stays only when the one prompt hook is already the current command.
-    # shellcheck disable=SC2016  # jq source
-    jq -e --arg cmd "$HOOK_COMMAND --mode prompt" --argjson others "$(other_commands "$HOOK_COMMAND" prompt)" \
-        "$IS_PII_COMMAND"'[.hooks.UserPromptSubmit[]?.hooks[]?.command | select(is_pii_command)] == [$cmd]' \
-        "$CODEX_HOOKS" >/dev/null 2>&1 || CODEX_NEEDS_TRUST=1
+    CODEX_BEFORE=$(codex_hook_entries)
     wire_agent "codex"  "$CODEX_HOOKS"     "codex-posttool" "codex-pretool" "$HOOK_COMMAND"
+    [ "$CODEX_BEFORE" = "$(codex_hook_entries)" ] || CODEX_NEEDS_TRUST=1
 fi
 
 # Only now: until the wiring above, a hook could still run an old file.
@@ -599,14 +603,14 @@ else
 fi
 if [ "$CODEX_NEEDS_TRUST" -eq 1 ]; then
     echo
-    echo "WARNING: Codex has a new hook command, $HOOK_COMMAND."
+    echo "WARNING: Codex has new or changed hook entries for $HOOK_COMMAND."
     echo "Codex scans nothing until you trust it. Do the step below now."
 fi
 if [ "$CODEX_PRESENT" -eq 1 ]; then
     echo
     echo "Codex only: hooks require trust before they run. Launch codex, run /hooks,"
     echo "and trust the pii entries (trust is remembered in ~/.codex/config.toml"
-    echo "under [hooks.state]). Trust binds to the command string, so a new entry needs"
+    echo "under [hooks.state]). Trust binds to the entry, so a new or changed one needs"
     echo "trusting once. A content update does not, because the hook's path does not"
     echo "change. Claude Code needs no trust step."
 fi

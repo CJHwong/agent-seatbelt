@@ -27,7 +27,7 @@ Everything goes in `~/.claude/hooks/pii/`:
 
 An install from before this folder put the same files directly in `~/.claude/hooks/` under `pii_*` names. The installer moves its hook entries to the new paths and removes those files. It keeps `pii-check.sh` and `pii-hook` there as two-line scripts that run the current hook command, because an agent session that started before the upgrade still calls them. Codex reads its hooks once per session.
 
-- For each detected agent, two entries in its hooks config:
+- For each detected agent, three entries in its hooks config. Each has a name, such as `PII detector: check the prompt`, which the Codex `/hooks` list shows:
   - `UserPromptSubmit` → blocks or warns on prompts containing PII before they reach the model provider
   - `PreToolUse` → blocks or warns on a tool call's **input** before it runs. This is the only
     point where the value has not left the machine: blocking here stops the command, where
