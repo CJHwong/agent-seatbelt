@@ -286,6 +286,7 @@ IS_PII_COMMAND='def is_pii_command: . as $found | any(([$cmd] + $others)[]; . as
 # becomes $entry (this is how matcher changes propagate to existing installs, and how
 # an install moves between the script, the native command and an older install's
 # paths), and a later one is dropped, so the hook runs once; otherwise append.
+# A timeout already in the entry stays: a slower machine may need a longer one.
 # Args: $1 = target file, $2 = event key, $3 = entry JSON, $4 = command string to match,
 # $5 = a JSON array of the same command through every other hook file.
 add_entry() {
@@ -304,11 +305,14 @@ add_entry() {
     local program
     # shellcheck disable=SC2016  # the single quotes are deliberate: this is jq source
     program="$IS_PII_COMMAND"'
+        def with_timeout_of($existing):
+            ([$existing.hooks[] | select(.command | is_pii_command) | .timeout | numbers] | first) as $timeout |
+            if $timeout then .hooks[0].timeout = $timeout else . end;
         .hooks = (.hooks // {}) |
         .hooks[$event] = (
           reduce (.hooks[$event] // [])[] as $existing ({kept: [], placed: false};
             if any($existing.hooks[]?; .command | is_pii_command) then
-              if .placed then . else .kept += [$entry] | .placed = true end
+              if .placed then . else .kept += [$entry | with_timeout_of($existing)] | .placed = true end
             else .kept += [$existing] end) |
           if .placed then .kept else .kept + [$entry] end
         )
