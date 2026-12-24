@@ -474,6 +474,24 @@ class NativeHookCommandTests(InstallerHarness):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Codex scans nothing until you trust", result.stdout)
 
+    def test_a_new_name_warns_that_codex_scans_nothing_until_trusted(self) -> None:
+        """Codex hashes the whole entry, so an install from before the names needs trust."""
+        self.add_agent("codex")
+        self.release_client()
+        self.run_installer()
+        path = self.home / ".codex" / "hooks.json"
+        document = self.codex_hooks()
+        for groups in document["hooks"].values():
+            for hook in groups[0]["hooks"]:
+                del hook["statusMessage"]
+        path.write_text(json.dumps(document))
+
+        result = self.run_installer()
+
+        self.assertIn("Codex scans nothing until you trust", result.stdout)
+        for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
+            self.assertEqual(len(self.commands(self.codex_hooks(), event)), 1)
+
     def test_the_same_codex_command_does_not_warn(self) -> None:
         self.add_agent("codex")
         self.release_client()
@@ -1008,6 +1026,34 @@ class CodexWiringTests(InstallerHarness):
             f"{codex_hook} --mode prompt",
             self.commands(self.settings(), "UserPromptSubmit"),
         )
+
+
+class HookNameTests(InstallerHarness):
+    """Codex lists a hook by its statusMessage, and shows "Unnamed hook" without one."""
+
+    def test_each_entry_has_a_name_in_both_agents(self) -> None:
+        self.add_agent("claude")
+        self.add_agent("codex")
+        self.run_installer()
+
+        for agent, file in ((".claude", "settings.json"), (".codex", "hooks.json")):
+            document = json.loads((self.home / agent / file).read_text())
+            names = {
+                event: [
+                    hook["statusMessage"]
+                    for group in self.entries(document, event)
+                    for hook in group["hooks"]
+                ]
+                for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse")
+            }
+            self.assertEqual(
+                names,
+                {
+                    "UserPromptSubmit": ["PII detector: check the prompt"],
+                    "PreToolUse": ["PII detector: check the tool input"],
+                    "PostToolUse": ["PII detector: check the tool output"],
+                },
+            )
 
 
 class IdempotencyTests(InstallerHarness):
