@@ -382,32 +382,47 @@ def compiled_name(package: Path) -> str:
         if path.is_file():
             digest.update(str(path.relative_to(package)).encode())
             digest.update(path.read_bytes())
-    return f"model-{digest.hexdigest()[:16]}.mlmodelc"
+    return f"{digest.hexdigest()[:16]}.mlmodelc"
+
+
+def flush(folder: Path) -> None:
+    """Write a folder's files to disk. Core ML crashes the process on a truncated model,
+    so a power loss after the rename must not leave one."""
+    for path in folder.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as handle:
+                os.fsync(handle.fileno())
 
 
 def compiled_package(package: Path) -> Path:
-    """The package compiled once, in a folder beside it that every later start reuses.
+    """The package compiled once, into a cache folder that every later start reuses.
 
     Core ML compiles a package into a new temporary folder on each load, and macOS saves
     a 0.3 GB Neural Engine copy for each folder it has not seen. Nothing deletes those,
     so each server start used to take another 0.3 GB of ~/Library/Caches.
+
+    The folder holds nothing else, so the cleanup cannot delete a model the user put in
+    PII_TAGGER_DIR, and that folder can be read-only.
     """
     import coremltools  # ty: ignore[import-not-found]
 
-    compiled = package.with_name(compiled_name(package))
+    store = CACHE_DIR / "compiled"
+    compiled = store / compiled_name(package)
     if compiled.is_dir():
         return compiled
     # Compile elsewhere and rename, so a stopped compile never leaves half a model here.
-    with tempfile.TemporaryDirectory(dir=package.parent) as scratch:
+    store.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=store) as scratch:
         built = Path(scratch) / compiled.name
         coremltools.models.utils.compile_model(str(package), str(built))
+        flush(built)
         try:
             built.rename(compiled)
         except OSError:
             # Another server that started at the same time may have put it there first.
             if not compiled.is_dir():
                 raise
-    for old in package.parent.glob("model-*.mlmodelc"):
+    for old in store.glob("*.mlmodelc"):
         if old != compiled:
             shutil.rmtree(old, ignore_errors=True)
     return compiled

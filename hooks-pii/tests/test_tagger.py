@@ -542,8 +542,12 @@ class NeuralEngineLoadTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        self.package = self.folder / "model.mlpackage"
-        self.package.mkdir()
+        self.store = self.folder / "cache" / "compiled"
+        cache = patch.object(tagger, "CACHE_DIR", self.folder / "cache")
+        cache.start()
+        self.addCleanup(cache.stop)
+        self.package = self.folder / "export" / "model.mlpackage"
+        self.package.mkdir(parents=True)
         (self.package / "weight.bin").write_text("release one")
         names = ["length_64", "length_128", "length_192"]
         self.coremltools = MagicMock()
@@ -553,15 +557,20 @@ class NeuralEngineLoadTests(unittest.TestCase):
             )
         )
         self.compile = self.coremltools.models.utils.compile_model
-        self.compile.side_effect = lambda package, built: Path(built).mkdir()
+        self.compile.side_effect = self.write_model
         self.open = self.coremltools.models.CompiledMLModel
         self.open.side_effect = lambda path, function_name, compute_units: function_name
         modules = patch.dict(sys.modules, {"coremltools": self.coremltools})
         modules.start()
         self.addCleanup(modules.stop)
 
+    @staticmethod
+    def write_model(package: str, built: str) -> None:
+        Path(built).mkdir()
+        (Path(built) / "model.mil").write_text("program")
+
     def compiled(self) -> list[Path]:
-        return sorted(self.folder.glob("*.mlmodelc"))
+        return sorted(self.store.glob("*.mlmodelc"))
 
     def test_load_takes_every_length_the_package_holds(self) -> None:
         forward = NeuralEngineForward.load(self.package)
@@ -586,6 +595,24 @@ class NeuralEngineLoadTests(unittest.TestCase):
         self.assertEqual(len(self.compiled()), 1)
         self.assertNotEqual(self.compiled(), before)
 
+    def test_a_model_the_user_keeps_beside_the_package_is_not_touched(self) -> None:
+        own = self.package.parent / "model-fp16-mine.mlmodelc"
+        own.mkdir()
+        self.package.parent.chmod(0o555)
+        self.addCleanup(self.package.parent.chmod, 0o755)
+        NeuralEngineForward.load(self.package)
+        self.assertEqual(sorted(self.package.parent.iterdir()), [own, self.package])
+
+    def test_the_model_reaches_the_disk_before_it_gets_its_name(self) -> None:
+        renamed_when_flushed = []
+        with patch.object(
+            tagger.os,
+            "fsync",
+            side_effect=lambda _: renamed_when_flushed.append(bool(self.compiled())),
+        ):
+            NeuralEngineForward.load(self.package)
+        self.assertEqual(renamed_when_flushed, [False])
+
     def test_a_failed_compile_leaves_nothing_behind(self) -> None:
         def stop_halfway(package: str, built: str) -> None:
             Path(built).mkdir()
@@ -594,7 +621,7 @@ class NeuralEngineLoadTests(unittest.TestCase):
         self.compile.side_effect = stop_halfway
         with self.assertRaisesRegex(RuntimeError, "disk full"):
             NeuralEngineForward.load(self.package)
-        self.assertEqual(list(self.folder.iterdir()), [self.package])
+        self.assertEqual(list(self.store.iterdir()), [])
 
     def test_a_copy_that_does_not_load_is_compiled_again_next_time(self) -> None:
         self.open.side_effect = RuntimeError("damaged")
@@ -605,7 +632,7 @@ class NeuralEngineLoadTests(unittest.TestCase):
     def test_a_copy_another_server_finished_first_is_used(self) -> None:
         def lose_the_race(package: str, built: str) -> None:
             Path(built).mkdir()
-            winner = self.folder / Path(built).name
+            winner = self.store / Path(built).name
             winner.mkdir()
             (winner / "model.mil").write_text("")
 
