@@ -150,6 +150,13 @@ failed. `PII_TAGGER_FP32=1` always runs the fp32 graph on the CPU. coremltools s
 Core ML bindings for Python 3.13 at most, so the launcher asks uv for Python 3.13 or
 older.
 
+The first start compiles the package into `model-<hash>.mlmodelc` (70 MB) beside it, and
+later starts load that copy. A new release gets a new hash and replaces it. If the
+folder is not writable, the server runs on the CPU and logs why. macOS keeps a Neural
+Engine copy of about 0.3 GB in `~/Library/Caches/python/com.apple.e5rt.e5bundlecache`.
+Before this, each start added another one there. Those older copies stay until you
+delete them.
+
 The same requests to a server on each runtime, p50 and p95 per request (lower is better):
 
 | Machine | Load | Neural Engine | CPU, int8 |

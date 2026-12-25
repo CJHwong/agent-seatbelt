@@ -538,23 +538,85 @@ class NeuralEngineForwardTests(unittest.TestCase):
 
 
 class NeuralEngineLoadTests(unittest.TestCase):
-    def test_load_takes_every_length_the_package_holds(self) -> None:
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.package = self.folder / "model.mlpackage"
+        self.package.mkdir()
+        (self.package / "weight.bin").write_text("release one")
         names = ["length_64", "length_128", "length_192"]
-        spec = SimpleNamespace(
+        self.coremltools = MagicMock()
+        self.coremltools.utils.load_spec.return_value = SimpleNamespace(
             description=SimpleNamespace(
                 functions=[SimpleNamespace(name=name) for name in names]
             )
         )
-        coremltools = MagicMock()
-        coremltools.utils.load_spec.return_value = spec
-        coremltools.models.MLModel.side_effect = (
-            lambda path, function_name, compute_units: function_name
-        )
-        with patch.dict(sys.modules, {"coremltools": coremltools}):
-            forward = NeuralEngineForward.load(Path("model.mlpackage"))
+        self.compile = self.coremltools.models.utils.compile_model
+        self.compile.side_effect = lambda package, built: Path(built).mkdir()
+        self.open = self.coremltools.models.CompiledMLModel
+        self.open.side_effect = lambda path, function_name, compute_units: function_name
+        modules = patch.dict(sys.modules, {"coremltools": self.coremltools})
+        modules.start()
+        self.addCleanup(modules.stop)
+
+    def compiled(self) -> list[Path]:
+        return sorted(self.folder.glob("*.mlmodelc"))
+
+    def test_load_takes_every_length_the_package_holds(self) -> None:
+        forward = NeuralEngineForward.load(self.package)
         self.assertEqual(
             forward.functions, {64: "length_64", 128: "length_128", 192: "length_192"}
         )
+
+    def test_a_second_start_opens_the_same_compiled_copy(self) -> None:
+        NeuralEngineForward.load(self.package)
+        NeuralEngineForward.load(self.package)
+        self.compile.assert_called_once()
+        opened = {call.args[0] for call in self.open.call_args_list}
+        self.assertEqual(opened, {str(path) for path in self.compiled()})
+        self.assertEqual(len(opened), 1)
+
+    def test_a_new_release_is_compiled_and_replaces_the_old_copy(self) -> None:
+        NeuralEngineForward.load(self.package)
+        before = self.compiled()
+        (self.package / "weight.bin").write_text("release two")
+        NeuralEngineForward.load(self.package)
+        self.assertEqual(self.compile.call_count, 2)
+        self.assertEqual(len(self.compiled()), 1)
+        self.assertNotEqual(self.compiled(), before)
+
+    def test_a_failed_compile_leaves_nothing_behind(self) -> None:
+        def stop_halfway(package: str, built: str) -> None:
+            Path(built).mkdir()
+            raise RuntimeError("disk full")
+
+        self.compile.side_effect = stop_halfway
+        with self.assertRaisesRegex(RuntimeError, "disk full"):
+            NeuralEngineForward.load(self.package)
+        self.assertEqual(list(self.folder.iterdir()), [self.package])
+
+    def test_a_copy_that_does_not_load_is_compiled_again_next_time(self) -> None:
+        self.open.side_effect = RuntimeError("damaged")
+        with self.assertRaisesRegex(RuntimeError, "damaged"):
+            NeuralEngineForward.load(self.package)
+        self.assertEqual(self.compiled(), [])
+
+    def test_a_copy_another_server_finished_first_is_used(self) -> None:
+        def lose_the_race(package: str, built: str) -> None:
+            Path(built).mkdir()
+            winner = self.folder / Path(built).name
+            winner.mkdir()
+            (winner / "model.mil").write_text("")
+
+        self.compile.side_effect = lose_the_race
+        NeuralEngineForward.load(self.package)
+        self.assertTrue((self.compiled()[0] / "model.mil").is_file())
+
+    def test_a_copy_that_cannot_be_put_in_place_is_an_error(self) -> None:
+        with patch.object(Path, "rename", side_effect=PermissionError("read-only")):
+            with self.assertRaisesRegex(PermissionError, "read-only"):
+                NeuralEngineForward.load(self.package)
 
 
 class WindowShortcutTests(unittest.TestCase):

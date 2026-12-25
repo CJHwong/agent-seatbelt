@@ -25,12 +25,15 @@ Only tagger mode imports this module.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
 import platform
 import re
+import shutil
 import sys
+import tempfile
 import threading
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
@@ -371,6 +374,45 @@ class OnnxForward:
         )[0][0].astype(np.float32)
 
 
+def compiled_name(package: Path) -> str:
+    """The compiled copy's name. It holds a hash of the package, so a new release never
+    loads the copy of the one before it."""
+    digest = hashlib.sha256()
+    for path in sorted(package.rglob("*")):
+        if path.is_file():
+            digest.update(str(path.relative_to(package)).encode())
+            digest.update(path.read_bytes())
+    return f"model-{digest.hexdigest()[:16]}.mlmodelc"
+
+
+def compiled_package(package: Path) -> Path:
+    """The package compiled once, in a folder beside it that every later start reuses.
+
+    Core ML compiles a package into a new temporary folder on each load, and macOS saves
+    a 0.3 GB Neural Engine copy for each folder it has not seen. Nothing deletes those,
+    so each server start used to take another 0.3 GB of ~/Library/Caches.
+    """
+    import coremltools  # ty: ignore[import-not-found]
+
+    compiled = package.with_name(compiled_name(package))
+    if compiled.is_dir():
+        return compiled
+    # Compile elsewhere and rename, so a stopped compile never leaves half a model here.
+    with tempfile.TemporaryDirectory(dir=package.parent) as scratch:
+        built = Path(scratch) / compiled.name
+        coremltools.models.utils.compile_model(str(package), str(built))
+        try:
+            built.rename(compiled)
+        except OSError:
+            # Another server that started at the same time may have put it there first.
+            if not compiled.is_dir():
+                raise
+    for old in package.parent.glob("model-*.mlmodelc"):
+        if old != compiled:
+            shutil.rmtree(old, ignore_errors=True)
+    return compiled
+
+
 class NeuralEngineForward:
     """The Core ML package on the Neural Engine: a window padded to the shortest length.
 
@@ -403,16 +445,25 @@ class NeuralEngineForward:
                 str(package)
             ).description.functions
         ]
-        return cls(
-            {
-                int(name.removeprefix("length_")): coremltools.models.MLModel(
-                    str(package),
-                    function_name=name,
-                    compute_units=coremltools.ComputeUnit.CPU_AND_NE,
-                )
-                for name in names
-            }
-        )
+        compiled = compiled_package(package)
+        try:
+            return cls(
+                {
+                    int(
+                        name.removeprefix("length_")
+                    ): coremltools.models.CompiledMLModel(
+                        str(compiled),
+                        function_name=name,
+                        compute_units=coremltools.ComputeUnit.CPU_AND_NE,
+                    )
+                    for name in names
+                }
+            )
+        except Exception:
+            # This start runs on the CPU. The next one compiles again, so a damaged copy
+            # does not keep the server on the CPU for good.
+            shutil.rmtree(compiled, ignore_errors=True)
+            raise
 
     def logits(self, ids: list[int]) -> np.ndarray:
         length = next(
