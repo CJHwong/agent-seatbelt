@@ -25,12 +25,15 @@ Only tagger mode imports this module.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
 import platform
 import re
+import shutil
 import sys
+import tempfile
 import threading
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
@@ -371,6 +374,60 @@ class OnnxForward:
         )[0][0].astype(np.float32)
 
 
+def compiled_name(package: Path) -> str:
+    """The compiled copy's name. It holds a hash of the package, so a new release never
+    loads the copy of the one before it."""
+    digest = hashlib.sha256()
+    for path in sorted(package.rglob("*")):
+        if path.is_file():
+            digest.update(str(path.relative_to(package)).encode())
+            digest.update(path.read_bytes())
+    return f"{digest.hexdigest()[:16]}.mlmodelc"
+
+
+def flush(folder: Path) -> None:
+    """Write a folder's files to disk. Core ML crashes the process on a truncated model,
+    so a power loss after the rename must not leave one."""
+    for path in folder.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as handle:
+                os.fsync(handle.fileno())
+
+
+def compiled_package(package: Path) -> Path:
+    """The package compiled once, into a cache folder that every later start reuses.
+
+    Core ML compiles a package into a new temporary folder on each load, and macOS saves
+    a 0.3 GB Neural Engine copy for each folder it has not seen. Nothing deletes those,
+    so each server start used to take another 0.3 GB of ~/Library/Caches.
+
+    The folder holds nothing else, so the cleanup cannot delete a model the user put in
+    PII_TAGGER_DIR, and that folder can be read-only.
+    """
+    import coremltools  # ty: ignore[import-not-found]
+
+    store = CACHE_DIR / "compiled"
+    compiled = store / compiled_name(package)
+    if compiled.is_dir():
+        return compiled
+    # Compile elsewhere and rename, so a stopped compile never leaves half a model here.
+    store.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=store) as scratch:
+        built = Path(scratch) / compiled.name
+        coremltools.models.utils.compile_model(str(package), str(built))
+        flush(built)
+        try:
+            built.rename(compiled)
+        except OSError:
+            # Another server that started at the same time may have put it there first.
+            if not compiled.is_dir():
+                raise
+    for old in store.glob("*.mlmodelc"):
+        if old != compiled:
+            shutil.rmtree(old, ignore_errors=True)
+    return compiled
+
+
 class NeuralEngineForward:
     """The Core ML package on the Neural Engine: a window padded to the shortest length.
 
@@ -403,16 +460,25 @@ class NeuralEngineForward:
                 str(package)
             ).description.functions
         ]
-        return cls(
-            {
-                int(name.removeprefix("length_")): coremltools.models.MLModel(
-                    str(package),
-                    function_name=name,
-                    compute_units=coremltools.ComputeUnit.CPU_AND_NE,
-                )
-                for name in names
-            }
-        )
+        compiled = compiled_package(package)
+        try:
+            return cls(
+                {
+                    int(
+                        name.removeprefix("length_")
+                    ): coremltools.models.CompiledMLModel(
+                        str(compiled),
+                        function_name=name,
+                        compute_units=coremltools.ComputeUnit.CPU_AND_NE,
+                    )
+                    for name in names
+                }
+            )
+        except Exception:
+            # This start runs on the CPU. The next one compiles again, so a damaged copy
+            # does not keep the server on the CPU for good.
+            shutil.rmtree(compiled, ignore_errors=True)
+            raise
 
     def logits(self, ids: list[int]) -> np.ndarray:
         length = next(
