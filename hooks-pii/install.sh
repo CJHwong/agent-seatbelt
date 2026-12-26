@@ -279,14 +279,19 @@ install_client
 # matches behind a prefix such as `env PII_SERVER_MODE=tagger `, which a hand edit
 # adds. Left in place, such an entry runs beside the new one and fails once the
 # installer removes its file.
+# A hook without a command, such as a prompt hook, is never ours.
 # shellcheck disable=SC2016  # jq source
-IS_PII_COMMAND='def is_pii_command: . as $found | any(([$cmd] + $others)[]; . as $known | $found == $known or ($found | endswith(" " + $known)));'
+IS_PII_COMMAND='def is_pii_command: . as $found | type == "string" and any(([$cmd] + $others)[]; . as $known | $found == $known or ($found | endswith(" " + $known)));'
 
 # Idempotent on command string: the first entry that references $cmd or one of $others
 # becomes $entry (this is how matcher changes propagate to existing installs, and how
 # an install moves between the script, the native command and an older install's
 # paths), and a later one is dropped, so the hook runs once; otherwise append.
-# A timeout already in the entry stays: a slower machine may need a longer one.
+# Only that one hook changes. Other hooks in its group stay under their own matcher:
+# when the group holds some and its matcher is not the one of $entry, our hook moves
+# to a group of its own behind it.
+# A timeout already in the entry stays: a slower machine may need a longer one. The
+# exception is 20, the default of older installs, which ends before a cold start does.
 # Args: $1 = target file, $2 = event key, $3 = entry JSON, $4 = command string to match,
 # $5 = a JSON array of the same command through every other hook file.
 add_entry() {
@@ -305,15 +310,27 @@ add_entry() {
     local program
     # shellcheck disable=SC2016  # the single quotes are deliberate: this is jq source
     program="$IS_PII_COMMAND"'
-        def with_timeout_of($existing):
-            ([$existing.hooks[] | select(.command | is_pii_command) | .timeout | numbers] | first) as $timeout |
+        def is_ours: (.command? // null) | is_pii_command;
+        def with_timeout_of($found):
+            ([$found[] | .timeout | numbers | select(. != 20)] | first) as $timeout |
             if $timeout then .hooks[0].timeout = $timeout else . end;
         .hooks = (.hooks // {}) |
         .hooks[$event] = (
-          reduce (.hooks[$event] // [])[] as $existing ({kept: [], placed: false};
-            if any($existing.hooks[]?; .command | is_pii_command) then
-              if .placed then . else .kept += [$entry | with_timeout_of($existing)] | .placed = true end
-            else .kept += [$existing] end) |
+          reduce (.hooks[$event] // [])[] as $group ({kept: [], placed: false};
+            [$group.hooks[]? | select(is_ours)] as $found |
+            [$group.hooks[]? | select(is_ours | not)] as $siblings |
+            ($entry | with_timeout_of($found)) as $new |
+            if $found == [] then .kept += [$group]
+            elif .placed then
+              if $siblings == [] then . else .kept += [$group | .hooks = $siblings] end
+            else
+              .placed = true |
+              if $siblings == [] then .kept += [($group | del(.matcher)) + $new]
+              elif ($group.matcher // "") == ($entry.matcher // "") then
+                ([$group.hooks[] | is_ours] | index(true)) as $place |
+                .kept += [$group | .hooks = $siblings[:$place] + $new.hooks + $siblings[$place:]]
+              else .kept += [($group | .hooks = $siblings), $new] end
+            end) |
           if .placed then .kept else .kept + [$entry] end
         )
         '
@@ -337,7 +354,7 @@ other_commands() {
 hook_entry() {
     # shellcheck disable=SC2016  # jq source
     jq -cn --arg cmd "$1" --arg name "PII detector: check the $2" --arg matcher "${3:-}" \
-        '(if $matcher == "" then {} else {matcher: $matcher} end) + {hooks:[{type:"command",command:$cmd,timeout:20,statusMessage:$name}]}'
+        '(if $matcher == "" then {} else {matcher: $matcher} end) + {hooks:[{type:"command",command:$cmd,timeout:60,statusMessage:$name}]}'
 }
 
 wire_agent() {
@@ -364,9 +381,9 @@ wire_agent() {
         # PreToolUse is wired for both agents with the same flag as PostToolUse:
         # --prompt-only means the prompt hook alone.
         #
-        # The timeout has to exceed the hook's own detector budget: a timed-out hook
-        # fails open on PreToolUse, so the call would proceed unscanned and look checked.
-        # 20 seconds against a 5 second POST budget.
+        # The timeout has to exceed the hook's own budget: a timed-out hook fails open
+        # on PreToolUse, so the call would proceed unscanned and look checked.
+        # 60 seconds against 40 for a cold start and 5 for the request after it.
         local pretool_cmd="$hook --mode $pretool_mode"
         local pretool_matcher="$PRETOOL_MATCHER_CLAUDE"
         if [ "$label" = "codex" ]; then

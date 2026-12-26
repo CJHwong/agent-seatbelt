@@ -1104,7 +1104,107 @@ class IdempotencyTests(InstallerHarness):
         self.run_installer("--no-codex")
 
         hook = self.entries(self.settings(), "PreToolUse")[0]["hooks"][0]
-        self.assertEqual(hook["timeout"], 20)
+        self.assertEqual(hook["timeout"], 60)
+
+    def test_the_old_default_timeout_is_raised(self) -> None:
+        """20 seconds ends before a cold start does, and a timed-out hook decides nothing."""
+        self.add_agent("codex")
+        self.run_installer()
+        file = self.home / ".codex" / "hooks.json"
+        document = json.loads(file.read_text())
+        document["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 20
+        file.write_text(json.dumps(document))
+
+        result = self.run_installer()
+
+        hook = json.loads(file.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.assertEqual(hook["timeout"], 60)
+        self.assertIn("Codex scans nothing until you trust", result.stdout)
+
+    def test_the_timeout_leaves_room_for_a_cold_start(self) -> None:
+        """The host must not stop the hook before the hook can say what happened."""
+        script = (HOOKS_DIR / "hook" / "check.sh").read_text()
+        start_wait = re.search(r"PII_START_WAIT_SECONDS:-(\d+)", script)
+        request = re.search(r"^request_timeout_seconds=(\d+)", script, re.MULTILINE)
+        assert start_wait and request
+        self.add_agent("claude")
+        self.run_installer("--no-codex")
+
+        hook = self.entries(self.settings(), "PreToolUse")[0]["hooks"][0]
+        self.assertGreaterEqual(
+            hook["timeout"], int(start_wait[1]) + int(request[1]) + 10
+        )
+
+    def with_shared_groups(self, *groups: dict) -> dict:
+        """Install, put these PreToolUse groups in place, install twice more."""
+        self.add_agent("claude")
+        self.run_installer("--no-codex")
+        file = self.home / ".claude" / "settings.json"
+        document = self.settings()
+        self.ours = document["hooks"]["PreToolUse"][0]["hooks"][0]
+        for group in groups:
+            group["hooks"] = [
+                {**self.ours, "timeout": 55} if hook == "ours" else hook
+                for hook in group["hooks"]
+            ]
+        document["hooks"]["PreToolUse"] = list(groups)
+        file.write_text(json.dumps(document))
+        self.run_installer("--no-codex")
+        once = self.settings()
+        self.run_installer("--no-codex")
+        self.assertEqual(self.settings(), once)
+        return once
+
+    def test_an_upgrade_keeps_the_other_hooks_of_a_shared_group(self) -> None:
+        """A matcher the installer does not own stays, and only our hook moves out."""
+        audit = {"type": "command", "command": "existing-audit", "timeout": 9}
+        prompt = {"type": "prompt", "prompt": "Is this call safe?"}
+        document = self.with_shared_groups(
+            {"matcher": "Bash", "note": "mine", "hooks": [audit, "ours", prompt]}
+        )
+
+        shared, moved = self.entries(document, "PreToolUse")
+        self.assertEqual(
+            shared, {"matcher": "Bash", "note": "mine", "hooks": [audit, prompt]}
+        )
+        self.assertEqual(moved["hooks"], [{**self.ours, "timeout": 55}])
+        self.assertIn("WebFetch", moved["matcher"])
+
+    def test_an_upgrade_edits_our_hook_in_place_under_the_same_matcher(self) -> None:
+        self.add_agent("claude")
+        self.run_installer("--no-codex")
+        matcher = self.entries(self.settings(), "PreToolUse")[0]["matcher"]
+        audit = {"type": "command", "command": "existing-audit"}
+        document = self.with_shared_groups(
+            {"matcher": matcher, "hooks": [audit, "ours", "ours"]}
+        )
+
+        self.assertEqual(
+            self.entries(document, "PreToolUse"),
+            [{"matcher": matcher, "hooks": [audit, {**self.ours, "timeout": 55}]}],
+        )
+
+    def test_a_duplicate_group_loses_only_our_hook(self) -> None:
+        audit = {"type": "command", "command": "existing-audit"}
+        document = self.with_shared_groups(
+            {"matcher": "Bash", "note": "mine", "hooks": ["ours"]},
+            {"matcher": "Read", "hooks": ["ours", audit]},
+            {"matcher": "Edit", "hooks": ["ours"]},
+        )
+
+        first, second = self.entries(document, "PreToolUse")
+        self.assertEqual(first["hooks"], [{**self.ours, "timeout": 55}])
+        self.assertEqual(first["note"], "mine")
+        self.assertEqual(second, {"matcher": "Read", "hooks": [audit]})
+
+    def test_a_group_without_a_command_does_not_stop_the_installer(self) -> None:
+        prompt = {"matcher": "Bash", "hooks": [{"type": "prompt", "prompt": "Safe?"}]}
+        empty = {"matcher": "Read", "hooks": []}
+        document = self.with_shared_groups(prompt, empty)
+
+        kept = self.entries(document, "PreToolUse")
+        self.assertEqual(kept[:2], [prompt, empty])
+        self.assertEqual(len(kept), 3)
 
     def test_a_new_matcher_replaces_the_existing_entry(self) -> None:
         """The documented upgrade path: an existing install picks up a matcher change."""

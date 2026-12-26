@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -861,6 +862,104 @@ class AutostartTests(AutostartHarness):
 
         self.assertEqual(hook_output["decision"], "block")
 
+    def start_server(self, delay: str = "0") -> None:
+        """The server another caller started, which this hook only waits for."""
+        server = subprocess.Popen(
+            [
+                sys.executable,
+                str(FAKE_SERVER_PATH),
+                "--mode",
+                self.server_mode,
+                "--port",
+                str(self.detector_port),
+            ],
+            env={**os.environ, **self.start_env(FAKE_PII_START_DELAY=delay)},
+        )
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+
+    def test_a_waiting_caller_answers_after_the_owner_released_the_lock(self) -> None:
+        """The follower once ended with exit 1 and no decision when the lock was gone."""
+        held = lock_path(self.detector_port)
+        held.mkdir()
+        release = threading.Timer(1.0, held.rmdir)
+        release.start()
+        self.addCleanup(release.join)
+        self.start_server(delay="2")
+
+        hook_output = self.run_hook(
+            "prompt",
+            {"prompt": "send this secret"},
+            action_mode="block",
+            extra_env=self.start_env(),
+        )
+
+        self.assertEqual(hook_output["decision"], "block")
+
+    def test_a_waiting_caller_leaves_the_lock_to_its_owner(self) -> None:
+        held = lock_path(self.detector_port)
+        held.mkdir()
+        self.start_server(delay="1")
+
+        hook_output = self.run_hook(
+            "prompt",
+            {"prompt": "send this secret"},
+            action_mode="block",
+            extra_env=self.start_env(),
+        )
+
+        self.assertEqual(hook_output["decision"], "block")
+        self.assertTrue(held.is_dir(), "the follower released a lock it does not own")
+
+    def test_simultaneous_cold_starts_each_get_a_decision(self) -> None:
+        def ask(delay: float) -> dict:
+            time.sleep(delay)
+            return self.run_hook(
+                "prompt",
+                {"prompt": "send this secret"},
+                action_mode="block",
+                extra_env=self.start_env(FAKE_PII_START_DELAY="1"),
+            )
+
+        with ThreadPoolExecutor(6) as callers:
+            answers = list(callers.map(ask, (0, 0, 0, 0.5, 1.0, 1.5)))
+
+        self.assertEqual([one["decision"] for one in answers], ["block"] * 6)
+        self.assertEqual(len(started_servers(self.detector_port)), 1)
+        self.assertFalse(lock_path(self.detector_port).exists())
+
+    def shim(self, body: str) -> str:
+        """A BASH_ENV file whose functions stand in for commands of the hook."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "shim.sh"
+        path.write_text(f'. "{COV_ENV_PATH}"\n{body}\n')
+        return str(path)
+
+    def test_a_server_that_came_up_just_now_is_used(self) -> None:
+        """The first request finds nothing, and the server is healthy a moment later."""
+        self.start_server(delay="1")
+        # The hook prints the payload to jq after the first request and before the start.
+        late = (
+            "printf() {\n"
+            '    if [ -n "${2:-}" ] && [ "$2" = "${payload-}" ]; then\n'
+            f"        until curl -s http://127.0.0.1:{self.detector_port}/health"
+            " >/dev/null; do sleep 0.1; done\n"
+            "    fi\n"
+            '    builtin printf "$@"\n'
+            "}"
+        )
+
+        hook_output = self.run_hook(
+            "prompt",
+            {"prompt": "send this secret"},
+            action_mode="block",
+            extra_env=self.start_env(BASH_ENV=self.shim(late)),
+        )
+
+        self.assertEqual(hook_output["decision"], "block")
+        self.assertNotIn("server mode is", hook_output["reason"])
+
     def test_another_ports_lock_does_not_block_this_one(self) -> None:
         """The lock is per port now, so two configurations on one host do not collide.
 
@@ -947,6 +1046,29 @@ class AutostartTests(AutostartHarness):
 
         context = hook_output["hookSpecificOutput"]["additionalContext"]
         self.assertIn("server did not become healthy", context)
+
+    def test_the_start_wait_is_wall_clock_time(self) -> None:
+        """A health check that hangs once made the wait three times as long."""
+        slow_health = (
+            "curl() {\n"
+            '    case "$*" in */health*) sleep 0.5; return 28 ;; esac\n'
+            "    return 7\n"
+            "}"
+        )
+        started = time.monotonic()
+
+        hook_output = self.run_hook(
+            "prompt",
+            {"prompt": "send this secret"},
+            action_mode="warn",
+            extra_env=self.start_env(
+                PII_START_WAIT_SECONDS="4", BASH_ENV=self.shim(slow_health)
+            ),
+        )
+
+        context = hook_output["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("server did not become healthy", context)
+        self.assertLess(time.monotonic() - started, 9)
 
 
 class ColdStartChecksTests(AutostartHarness):

@@ -78,8 +78,11 @@ ACTION_MODE="${PII_ACTION_MODE:-warn}"
 # the tagger needs about 24 s, so the default leaves room for a slower machine. Raise it
 # further if your hardware is slower still. Keep it under a minute: a starting lock is
 # reaped after that, and two callers would then both start a server.
+# The wait counts from the start of the hook, so every retry shares it and the hook
+# answers before the timeout of its entry, which the installer sets to 60 s. An agent
+# that stops a hook at its timeout gets no answer, and the call goes on unscanned.
 START_WAIT_SECONDS="${PII_START_WAIT_SECONDS:-40}"
-START_WAIT_POLLS=$((START_WAIT_SECONDS * 4))
+SECONDS=0
 # Default 1 keeps the documented one-shot bypass working for existing users. A
 # multi-user deployment sets 0, because anyone who can reach the agent can forge the
 # prefix, and a prefix carried in-band cannot be authenticated.
@@ -413,34 +416,35 @@ start_server() {
     current_status=$(printf '%s' "$current_health" | jq -r '.status // empty' 2>/dev/null || true)
     current_mode=$(printf '%s' "$current_health" | jq -r '.mode // "unknown"' 2>/dev/null || true)
     if [ "$current_status" = "ok" ]; then
+        # Another caller's server came up after the request that found none.
+        [ "$current_mode" != "$SERVER_MODE" ] || return 0
         detector_failure "server mode is $current_mode, requested $SERVER_MODE; restart the server"
     fi
     if [ -d "$LOCK" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-        rmdir "$LOCK" 2>/dev/null
+        rmdir "$LOCK" 2>/dev/null || true
     fi
 
+    # Only the caller that made the lock releases it, on every way out. A caller that
+    # waits for another one's server leaves it alone.
     if mkdir "$LOCK" 2>/dev/null; then
+        trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
         mkdir -p "$(dirname "$SERVER_LOG")"
         # One launcher for both startup paths, so check.sh and the installer cannot
         # drift. Rules mode runs on the system python3; each model mode resolves only
         # its own requirements file through uv.
         if [ "$SERVER_MODE" = "rules" ]; then
             command -v python3 >/dev/null 2>&1 || {
-                rmdir "$LOCK" 2>/dev/null || true
                 detector_failure "python3 is not available"
             }
         else
             command -v uv >/dev/null 2>&1 || {
-                rmdir "$LOCK" 2>/dev/null || true
                 detector_failure "uv is not available"
             }
         fi
         [ -f "$SERVER_SCRIPT" ] || {
-            rmdir "$LOCK" 2>/dev/null || true
             detector_failure "$SERVER_SCRIPT was not found"
         }
         [ -f "$SERVER_LAUNCHER" ] || {
-            rmdir "$LOCK" 2>/dev/null || true
             detector_failure "$SERVER_LAUNCHER was not found; reinstall hooks-pii"
         }
         nohup bash "$SERVER_LAUNCHER" "$SERVER_MODE" "$SERVER_SCRIPT" "${SERVER_ARGS[@]}" >"$SERVER_LOG" 2>&1 </dev/null &
@@ -453,13 +457,10 @@ start_server() {
     # compiles its shapes. The old 10 s budget lost that race by more than half, so the
     # first call on a cold port reported a healthy server as dead and left its content
     # unscanned.
-    for _ in $(seq 1 "$START_WAIT_POLLS"); do
-        health_ok && break
+    until health_ok; do
+        [ "$SECONDS" -lt "$START_WAIT_SECONDS" ] || detector_failure "server did not become healthy"
         sleep 0.25
     done
-    rmdir "$LOCK" 2>/dev/null
-
-    health_ok || detector_failure "server did not become healthy"
 }
 
 # The hash code_version in answer.py takes: every .py file in the server's folder and
