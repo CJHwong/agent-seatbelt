@@ -40,10 +40,10 @@ An install from before this folder put the same files directly in `~/.claude/hoo
     tool across versions, so a scoped pattern there would be unstable. The detector only sees
     tool input when `--prompt-only` was not passed, the same flag that skips `PostToolUse`.
   - A timed-out hook **fails open** on PreToolUse: the call continues through the normal
-    permission flow, so a stalled scanner is not a gate. The hook's own POST budget is 5
-    seconds and the entry allows 20, so the scanner has to finish inside that. If you
-    raise `REDACT_MAX_INPUT_TOKENS` or point `PII_PORT` at a slower host, check the two
-    numbers still fit.
+    permission flow, so a stalled scanner is not a gate. The hook waits up to 40
+    seconds for a cold start and 5 for the answer, and the entry allows 60. If you raise
+    `PII_START_WAIT_SECONDS`, raise the `timeout` of each entry too, and keep it at least
+    15 seconds longer.
   - `PostToolUse` → blocks or warns on tool responses containing PII before the next LLM turn. Claude Code uses a scoped matcher for `Bash`, `Read`, `NotebookRead`, `WebFetch`, `WebSearch`, `Agent`/`Task` (subagent results), `exec_command`, and MCP tools. Codex uses `*` because its tool identifiers vary by runtime. The hook filters returned text, including structural tool output.
 
 Supported agents (auto-detected by directory presence):
@@ -73,7 +73,7 @@ Flags:
 
 The installer stops a server already running on the port, because a running server keeps the code it started with. Then, before wiring, it does a pilot run: it starts the selected server once, smoke-tests it, and leaves it warm. The tagger downloads to `~/.cache/pii-tagger/`, the Redact graph to `~/.cache/redact/` and the OpenAI model to `~/.cache/opf/`. `redact-torch` needs its checkpoint already in the cache. Pass `--no-pilot` to skip the pilot. The next hook call then starts the server.
 
-The installer is idempotent. Running it again does not duplicate hook entries. It updates matching entries in place, and keeps a `timeout` you changed.
+The installer is idempotent. Running it again does not duplicate hook entries. It updates its own hooks in place, leaves other hooks in the same group alone, and keeps a `timeout` you changed. It raises a `timeout` of 20, the old default, to 60. Codex then asks you to trust the entries again.
 
 ## Requirements
 
