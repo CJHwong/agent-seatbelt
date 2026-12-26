@@ -7,6 +7,7 @@ jq, which the hook suites do not reach.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import sys
@@ -216,6 +217,50 @@ class TextTests(unittest.TestCase):
         }
         self.assertEqual(hook_text(other_tool, "codex-pretool"), "task_3")
         self.assertEqual(hook_text(not_a_name, "codex-pretool"), "Bob Smith")
+
+    def read_image(self, data: str, **changes: Any) -> dict:
+        """What Claude Code's Read tool returns for an image file."""
+        response = {"type": "image", "file": {"base64": data, "type": "image/png"}}
+        return {"tool_name": "Read", "tool_response": response, **changes}
+
+    def test_the_pixels_of_an_image_the_agent_read_are_not_scanned(self) -> None:
+        cases = {
+            "png": b"\x89PNG\r\n\x1a\n",
+            "jpeg": b"\xff\xd8\xff\xe0",
+            "gif": b"GIF89a",
+            "webp": b"RIFF\x24\x10\x00\x00WEBP",
+        }
+        for name, signature in cases.items():
+            with self.subTest(name=name):
+                data = base64.b64encode(signature + bytes(range(256)) * 8).decode()
+                text = hook_text(self.read_image(data), "claude-posttool")
+                self.assertEqual(text, "image\nimage/png")
+
+    def test_an_image_field_that_holds_no_image_is_still_scanned(self) -> None:
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(64)).decode()
+        for data in ("call bob", png + "\ncall bob", png + " call bob", KEY_TEXT):
+            with self.subTest(data=data[-8:]):
+                text = hook_text(self.read_image(data), "claude-posttool")
+                self.assertIn(data, text)
+
+    def test_image_data_of_another_tool_or_type_is_still_scanned(self) -> None:
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(64)).decode()
+        other_tool = self.read_image(png, tool_name="mcp__files__get")
+        other_type = self.read_image(
+            png, tool_response={"type": "text", "file": {"base64": png}}
+        )
+        self.assertIn(png, hook_text(other_tool, "claude-posttool"))
+        self.assertIn(png, hook_text(other_type, "claude-posttool"))
+
+    def test_the_input_of_a_read_is_still_scanned_in_auto_mode(self) -> None:
+        document = {"tool_name": "Read", "tool_input": {"file_path": "/tmp/bob.txt"}}
+        self.assertEqual(hook_text(document, "auto"), "/tmp/bob.txt")
+
+    def test_a_read_response_of_an_odd_shape_is_still_scanned(self) -> None:
+        for response in ("call bob", {"type": "image", "file": "call bob"}):
+            with self.subTest(response=response):
+                document = {"tool_name": "Read", "tool_response": response}
+                self.assertIn("call bob", hook_text(document, "claude-posttool"))
 
     def test_trailing_newlines_and_nuls_drop_as_bash_dropped_them(self) -> None:
         self.assertEqual(hook_text({"prompt": "a\0b\n\n"}, "prompt"), "ab")

@@ -227,11 +227,37 @@ OPAQUE_FIELDS = (
 )
 
 
+# An image as base64, by the first bytes of a PNG, JPEG, GIF or WebP file. The whole
+# value has to be base64, so text added to an image is still scanned.
+IMAGE_DATA = re.compile(r"(iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]*={0,2}\Z")
+
+
+def without_image(response: Any) -> Any:
+    """A Read response without the pixels of the image file it returned.
+
+    Claude Code returns an image as {"type": "image", "file": {"base64": ...}}. The
+    detector finds nothing in pixels, and one screenshot is about 200,000 characters: it
+    held the scan slot for 2 to 5 s, so the calls behind it were refused unscanned.
+    """
+    if not isinstance(response, dict) or response.get("type") != "image":
+        return response
+    file = response.get("file")
+    data = file.get("base64") if isinstance(file, dict) else None
+    if not isinstance(data, str) or IMAGE_DATA.match(data) is None:
+        return response
+    return {
+        **response,
+        "file": {key: item for key, item in file.items() if key != "base64"},
+    }
+
+
 def readable(document: Any) -> Any:
-    """The payload without the opaque fields of its tool."""
+    """The payload without the opaque fields of its tool or the pixels of an image."""
     if not isinstance(document, dict) or not isinstance(document.get("tool_name"), str):
         return document
     kept = dict(document)
+    if document["tool_name"] == "Read" and "tool_response" in kept:
+        kept["tool_response"] = without_image(kept["tool_response"])
     for tool, names, value in OPAQUE_FIELDS:
         if not tool.search(document["tool_name"]):
             continue
