@@ -52,6 +52,8 @@ This is a high-recall filter, not a hard gate. Three failure modes worth knowing
 
 4. **The deep scan stops at the cap. The rules do not.** A text longer than `PII_SCAN_MAX_CHARS` never reaches the model, so names, emails, addresses and dates go unchecked. Warn mode still runs the deterministic rules over the whole text, and the message names both layers: what covered the text, and what did not. Block mode refuses that text outright unless a rule found something to block on, because a block needs the whole text. A mode with no rules layer at all, `redact` or `openai`, is refused in both modes. The alternative was a partial verdict with no rules pass, and a partial verdict reports text nobody looked at as clean. The model runs at about 9 ms per KB while the hook waits 5 s, so the cap is the largest text that fits that budget with one scan queued behind it. One scan runs at a time; up to four callers wait for it, and a caller past those four slots is refused rather than queued: the model saturates the machine by itself, so a long queue only moves the wait into the caller.
 
+5. **The pixels of an image are not scanned.** When Claude Code reads an image file, the hook gets it as base64. The server drops that value when it is one unbroken base64 text that starts like a PNG, JPEG, GIF or WebP file. The detector cannot read text inside a picture, so a screenshot that shows a secret was never flagged before this either.
+
 ## Planned mask mode
 
 
